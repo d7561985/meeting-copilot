@@ -41,5 +41,6 @@ export const profile = {
   keyterms: raw.keyterms ?? [],
   cards: path(raw.cards),
   testAudio: path(raw.test_audio),
+  extensionId: raw.extension_id || null, // ID плагина, если загружен не из extension/ этого проекта
   replay: raw.replay?.file ? { file: path(raw.replay.file), from: raw.replay.from ?? "0:00", to: raw.replay.to ?? "999:00" } : null,
 };

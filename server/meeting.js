@@ -5,7 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AGENT_DIR } from "./agent.js";
 import { profile as P } from "./profile.js";
@@ -59,7 +59,8 @@ export class MeetingContext {
   // Путь к папке или файлу на этом Mac — агент получит к нему доступ на чтение.
   addPath(raw) {
     const p = normalizePath(raw);
-    if (!p.startsWith(homedir())) throw new Error("путь должен быть внутри домашней папки");
+    const home = homedir();
+    if (p !== home && !p.startsWith(home + sep)) throw new Error("путь должен быть внутри домашней папки");
     if (!existsSync(p)) throw new Error(`нет такого пути: ${p}`);
     if (!this.paths.includes(p)) this.paths.push(p);
     this.markChanged();

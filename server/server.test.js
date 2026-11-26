@@ -249,3 +249,24 @@ test("без банка карточек судья спрашивает тол�
   assert.equal(body.state["карточки"], undefined);
   assert.equal(decide({ toMe: 0.9, cardId: null, cardP: 0, fits: 0, complexity: 1 }).route, "agent");
 });
+
+test("доступ: только свой Host и своё расширение; без Origin — значок и скрипты", async () => {
+  const { extensionIdFor, makeGuard } = await import("./guard.js");
+  const id = extensionIdFor("/Users/x/meeting-copilot/extension");
+  assert.match(id, /^[a-p]{32}$/, "ID распакованного расширения — 32 буквы a–p");
+  const g = makeGuard({ port: 8787, extensionIds: [id] });
+  assert.ok(g.hostOk("127.0.0.1:8787") && g.hostOk("localhost:8787") && g.hostOk("LOCALHOST:8787"));
+  assert.ok(!g.hostOk("evil.example:8787"), "DNS rebinding: чужое имя на 127.0.0.1");
+  assert.ok(!g.hostOk("127.0.0.1:9999") && !g.hostOk(undefined));
+  assert.ok(g.originOk(`chrome-extension://${id}`) && g.originOk("http://127.0.0.1:8787") && g.originOk(undefined));
+  assert.ok(!g.originOk("chrome-extension://abcdefghijklmnopabcdefghijklmnop"), "чужое расширение");
+  assert.ok(!g.originOk("http://evil.example:8787") && !g.originOk("http://127.0.0.1:9999"));
+});
+
+test("путь контекста: соседняя папка с тем же началом имени — не домашняя", async () => {
+  const { MeetingContext } = await import("./meeting.js");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir, homedir } = await import("node:os");
+  const m = new MeetingContext(mkdtempSync(`${tmpdir()}/mc-`));
+  assert.throws(() => m.addPath(`${homedir()}2/secret`), /домашней/);
+});

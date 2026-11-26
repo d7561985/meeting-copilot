@@ -3,7 +3,7 @@
 //   node index.js            — обычный режим
 //   node index.js --replay   — прогон записи из профиля (replay) вместо звука — проверка без Deepgram
 import { createServer } from "node:http";
-import { readFileSync, existsSync, writeFileSync } from "node:fs";
+import { readFileSync, existsSync, realpathSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
@@ -16,10 +16,14 @@ import { MAX_FILE_BYTES, MeetingContext } from "./meeting.js";
 import { SELF_NAMES, SpeakerNames } from "./speakers.js";
 import { CHANNEL_THEM } from "./deepgram.js";
 import { PROFILE_DIR, profile } from "./profile.js";
+import { extensionIdFor, makeGuard } from "./guard.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
 const env = loadEnv(join(ROOT, ".env"));
+// Своё расширение: ID распакованного плагина — из пути к папке extension/; загрузил из другой папки — extension_id в профиле.
+const EXTENSION_ID = profile.extensionId || extensionIdFor(realpathSync(join(ROOT, "extension")));
+const guard = makeGuard({ port: PORT, extensionIds: [EXTENSION_ID] });
 const cards = loadCards(profile.cards);
 console.log(`[status] профиль: ${PROFILE_DIR} · ${profile.name}, агент ${profile.agentName} в ${profile.agentDir} · карточек в банке: ${Object.keys(cards).length}`);
 if (!existsSync(profile.agentDir)) console.log(`[status] нет папки агента ${profile.agentDir} — вопросы агенту будут с ошибкой (agent.dir в профиле)`);
@@ -95,6 +99,7 @@ const NEW_MEETING_AFTER_MS = 15 * 60_000;
 const STATIC = { "/panel": "panel.html", "/panel.js": "panel.js", "/panel.css": "panel.css" };
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css" };
 const http = createServer((req, res) => {
+  if (!guard.hostOk(req.headers.host)) return res.writeHead(403).end(); // чужой Host — DNS rebinding
   const file = STATIC[req.url];
   if (file) {
     res.writeHead(200, { "Content-Type": TYPES[extname(file)] });
@@ -115,7 +120,7 @@ const http = createServer((req, res) => {
     return res.end(readFileSync(profile.testAudio));
   }
   // Чужая страница может слать POST на localhost — команды принимаем только от плагина, панели и значка.
-  if (req.method === "POST" && !allowed(req.headers.origin)) return res.writeHead(403).end();
+  if (req.method === "POST" && !guard.originOk(req.headers.origin)) return res.writeHead(403).end();
   // Файл контекста встречи из панели: тело — сам файл, имя — в ?name=.
   if (req.url.startsWith("/context/file") && req.method === "POST") {
     const name = new URL(req.url, "http://x").searchParams.get("name") || "file";
@@ -187,12 +192,9 @@ const http = createServer((req, res) => {
   res.writeHead(404).end();
 });
 
-// Любая открытая в браузере страница может стучаться на localhost — пускаем только плагин и свою панель.
-const allowed = (origin) =>
-  !origin || origin.startsWith("chrome-extension://") || [`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].includes(origin);
 const wss = new WebSocketServer({ noServer: true });
 http.on("upgrade", (req, socket, head) => {
-  if (!allowed(req.headers.origin) || !["/audio", "/ui"].includes(req.url)) return socket.destroy();
+  if (!guard.hostOk(req.headers.host) || !guard.originOk(req.headers.origin) || !["/audio", "/ui"].includes(req.url)) return socket.destroy();
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
 });
 
@@ -388,4 +390,4 @@ function loadEnv(path) {
   return out;
 }
 
-http.listen(PORT, "127.0.0.1", () => console.log(`copilot: http://127.0.0.1:${PORT}/panel`));
+http.listen(PORT, "127.0.0.1", () => console.log(`copilot: http://127.0.0.1:${PORT}/panel · пускаю расширение ${EXTENSION_ID}`));
