@@ -1,0 +1,159 @@
+/* Вариант A «Тихий фокус» (выбран 26.11). Системный шрифт Mac, светлая и тёмная тема по системе. */
+:root {
+  --bg: #f5f5f7; --card: #ffffff; --fg: #1d1d1f; --mute: #6e6e73; --line: #e5e5ea; --soft: #ececf0;
+  --acc: #0071e3; --acc-bg: #e8f1fc; --ok: #34c759; --warn: #c76a00; --bad: #d70015;
+  --meet: #8e44ad; --meet-bg: #f3e8fb; --agent: #0a7d8c; --agent-bg: #e0f4f6;
+  --shadow: 0 1px 2px rgba(0,0,0,.05), 0 8px 24px rgba(0,0,0,.06);
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1c1e; --card: #2c2c2e; --fg: #f5f5f7; --mute: #98989d; --line: #3a3a3c; --soft: #242426;
+    --acc: #0a84ff; --acc-bg: #0a2a4a; --ok: #30d158; --warn: #ff9f0a; --bad: #ff453a;
+    --meet: #d4a5f5; --meet-bg: #3a2547; --agent: #64d2e0; --agent-bg: #123a40;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.35);
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; } /* иначе display у класса перебивает атрибут hidden */
+html, body { height: 100%; }
+body { margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.muted { color: var(--mute); }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* ---------- Шапка: живой статус и кнопки ---------- */
+.top { display: flex; align-items: center; gap: 4px; padding: 12px 14px 8px; }
+.live { display: inline-flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 11px 5px 9px; border-radius: 999px;
+  background: var(--card); box-shadow: 0 0 0 1px var(--line); font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; }
+#liveText { flex: none; }
+.who-live { color: var(--mute); font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
+.wave { display: inline-flex; gap: 2px; height: 14px; align-items: center; flex: none; }
+.wave i { width: 3px; height: 14px; border-radius: 2px; background: var(--mute); transform: scaleY(.3); transform-origin: center; }
+@keyframes bar { 0%, 100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
+.live.active .wave i { background: var(--ok); animation: bar .9s ease-in-out infinite; }
+.live.active .wave i:nth-child(2) { animation-delay: -.6s; }
+.live.active .wave i:nth-child(3) { animation-delay: -.3s; }
+.live.active .wave i:nth-child(4) { animation-delay: -.75s; }
+.live.idle .wave i { background: var(--ok); }
+.live.connecting .wave i { background: var(--warn); }
+.live.paused .wave i { background: var(--warn); transform: scaleY(.5); }
+.icon-btn { width: 32px; height: 32px; flex: none; border-radius: 8px; border: 0; background: transparent; color: var(--mute);
+  display: grid; place-items: center; transition: background .15s, color .15s; }
+.icon-btn:hover { background: var(--soft); color: var(--fg); }
+.icon-btn[aria-pressed="true"] { background: var(--warn); color: #fff; }
+.icon-btn.armed { background: var(--bad); color: #fff; }
+.top #mute { margin-left: auto; }
+.hint-line { margin: 0 14px 8px; font-size: 12px; color: var(--warn); }
+
+/* ---------- Режим судьи: сегменты ---------- */
+.seg { display: flex; margin: 0 14px 10px; padding: 2px; border-radius: 9px; background: var(--line); }
+.seg button { flex: 1; border: 0; padding: 5px 0; border-radius: 7px; background: transparent; color: var(--mute); font-size: 12px; font-weight: 500; transition: background .15s, color .15s; }
+.seg button[aria-checked="true"] { background: var(--card); color: var(--fg); box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+
+/* ---------- Главное: текущий ответ ---------- */
+.scroll { flex: 1; overflow: auto; padding: 0 14px 14px; }
+.now { background: var(--card); border-radius: 16px; padding: 16px 16px 12px; box-shadow: var(--shadow); animation: rise .25s ease-out; }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.now.empty { box-shadow: none; background: transparent; border: 1.5px dashed var(--line); text-align: center; padding: 22px 16px; animation: none; }
+.now.empty .a { font-size: 17px; color: var(--mute); font-weight: 600; }
+.now.empty .q { margin: 0; }
+.from { font-size: 12px; color: var(--mute); display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.from b { color: var(--fg); font-weight: 600; }
+.from .ms { margin-left: auto; font: 11px/1 "SF Mono", ui-monospace, Menlo, monospace; }
+.tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--acc-bg); color: var(--acc); }
+.tag.meet { background: var(--meet-bg); color: var(--meet); }
+.tag.agent { background: var(--agent-bg); color: var(--agent); }
+.q { font-size: 14px; color: var(--mute); margin: 6px 0 10px; }
+.a { font-size: 20px; line-height: 1.3; font-weight: 650; letter-spacing: -0.015em; margin: 0 0 10px; text-wrap: pretty; }
+.a.pending { font-size: 16px; color: var(--mute); font-weight: 500; }
+.now ul { margin: 0 0 10px; padding-left: 18px; }
+.now li { margin-bottom: 3px; }
+.fact { font-size: 13px; color: var(--mute); border-top: 1px solid var(--line); padding-top: 8px; margin-top: 4px; overflow-wrap: anywhere; }
+.fact b { color: var(--fg); font-weight: 600; }
+.warn { font-size: 12px; color: var(--warn); margin-top: 6px; }
+.typing { display: inline-flex; gap: 3px; vertical-align: middle; margin-right: 6px; }
+.typing i { width: 5px; height: 5px; border-radius: 50%; background: var(--mute); animation: blink 1.2s infinite; }
+.typing i:nth-child(2) { animation-delay: .2s; }
+.typing i:nth-child(3) { animation-delay: .4s; }
+@keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+.agent-box { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--soft); font-size: 13px; }
+.agent-box .lbl { font-size: 11px; font-weight: 600; color: var(--agent); display: block; margin-bottom: 4px; }
+.agent-box .txt { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.msg { font-size: 13px; padding: 7px 10px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 92%; }
+.msg.me { align-self: flex-end; background: var(--acc); color: #fff; border-bottom-right-radius: 4px; }
+.msg.agent { align-self: flex-start; background: var(--soft); border-bottom-left-radius: 4px; }
+.field-row, .ask { display: flex; gap: 6px; margin-top: 10px; }
+.ask input, .field-row input, .askbar input, textarea { flex: 1; min-width: 0; border: 1px solid transparent; border-radius: 10px; padding: 8px 11px; background: var(--soft); outline: none; }
+.ask input:focus, .field-row input:focus, .askbar input:focus, textarea:focus { border-color: var(--acc); background: var(--card); }
+.btn { border: 0; border-radius: 10px; padding: 0 14px; min-height: 34px; background: var(--soft); font-size: 13px; font-weight: 600; transition: filter .15s; flex: none; }
+.btn.primary { background: var(--acc); color: #fff; }
+.btn:hover { filter: brightness(1.06); }
+.btn:disabled { opacity: .5; cursor: default; filter: none; }
+.to-latest { display: block; margin: 8px auto 0; border: 0; border-radius: 999px; padding: 5px 12px; background: var(--acc); color: #fff; font-size: 12px; font-weight: 600; box-shadow: var(--shadow); }
+
+/* ---------- Раньше на встрече и стенограмма ---------- */
+h3 { font-size: 12px; font-weight: 600; color: var(--mute); margin: 18px 4px 6px; display: flex; justify-content: space-between; }
+.list { background: var(--card); border-radius: 12px; overflow: hidden; margin: 0; padding: 0; list-style: none; }
+.list > * { padding: 9px 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.list > *:last-child { border-bottom: 0; }
+.earlier-item { display: flex; gap: 8px; align-items: baseline; width: 100%; border: 0; border-bottom: 1px solid var(--line); background: transparent; text-align: left; }
+.earlier-item:hover { background: var(--soft); }
+.earlier-item.current { background: var(--acc-bg); }
+.earlier-item .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.earlier-item .r { color: var(--mute); white-space: nowrap; font-size: 12px; }
+.tbox { margin-top: 18px; }
+.tbox summary { list-style: none; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--mute); margin: 0 4px 6px; display: flex; gap: 10px; }
+.tbox summary::-webkit-details-marker { display: none; }
+.tbox summary span:first-child { margin-right: auto; }
+.tbox summary .muted { font-weight: 400; }
+.tbox summary::after { content: "развернуть"; font-weight: 400; color: var(--acc); }
+.tbox[open] summary::after { content: "свернуть"; }
+.lines { max-height: 50vh; overflow: auto; }
+.lines li { display: flex; gap: 6px; align-items: baseline; }
+.lines .who { font-weight: 600; flex: none; }
+.lines .me .who { color: var(--mute); }
+.lines .txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.lines .sys { color: var(--mute); font-size: 12px; }
+.lines .err { color: var(--bad); font-size: 12px; }
+.to-agent { flex: none; border: 0; background: transparent; color: var(--mute); border-radius: 6px; width: 26px; height: 22px; opacity: .35; transition: opacity .15s; }
+.lines li:hover .to-agent, .to-agent:focus-visible, .to-agent:disabled { opacity: 1; }
+.to-agent:hover { background: var(--soft); color: var(--acc); }
+
+/* ---------- Подвал: спросить, контекст, выгрузка ---------- */
+.askbar { display: flex; gap: 6px; padding: 8px 14px; border-top: 1px solid var(--line); background: var(--bg); }
+.foot { display: flex; align-items: center; gap: 10px; padding: 2px 14px 10px; font-size: 12px; color: var(--mute); background: var(--bg); }
+.ctx-btn { display: inline-flex; gap: 6px; align-items: center; border: 0; background: transparent; padding: 4px 0; color: var(--fg); font-size: 12px; min-width: 0; }
+.ctx-btn span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctx-btn:hover span:last-child { text-decoration: underline; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--mute); flex: none; }
+.dot.ready { background: var(--ok); }
+.dot.warming { background: var(--warn); animation: blink 1.2s infinite; }
+.dot.error { background: var(--bad); }
+.dot.added { background: var(--acc); }
+.conn { margin-left: auto; white-space: nowrap; }
+.conn.off { color: var(--bad); }
+.dl { color: var(--acc); text-decoration: none; white-space: nowrap; }
+
+/* ---------- Лист контекста ---------- */
+.sheet { position: fixed; left: 8px; right: 8px; bottom: 96px; max-height: 72vh; overflow: auto; z-index: 5; background: var(--card); border-radius: 16px;
+  box-shadow: 0 20px 60px rgba(0,0,0,.3), 0 0 0 1px var(--line); padding: 12px 14px 14px; animation: rise .2s ease-out; }
+.sheet-head { display: flex; align-items: center; gap: 8px; }
+.sheet-head .icon-btn { margin-left: auto; }
+.sheet-head .muted { font-size: 12px; }
+.drop { margin: 10px 0 6px; padding: 16px 10px; border: 1.5px dashed var(--line); border-radius: 12px; text-align: center; font-size: 12px; color: var(--mute); cursor: pointer; transition: border-color .15s, color .15s; }
+.drop.over, .drop:hover, .drop:focus-visible { border-color: var(--acc); color: var(--fg); }
+textarea { width: 100%; margin-top: 8px; resize: vertical; }
+.chips { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.chips li { font-size: 12px; padding: 2px 9px; border-radius: 999px; background: var(--acc-bg); color: var(--acc); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-actions { display: flex; gap: 10px; align-items: center; margin: 8px 0; }
+.link { border: 0; background: none; color: var(--mute); text-decoration: underline; padding: 0; font-size: 12px; }
+.topic { font-size: 13px; margin: 8px 0; }
+.likely { padding-left: 18px; font-size: 12px; margin: 0; }
+.likely li { margin-bottom: 8px; }
+.likely b { display: block; }
+.likely .src { color: var(--mute); overflow-wrap: anywhere; }

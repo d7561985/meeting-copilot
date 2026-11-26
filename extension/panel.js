@@ -1,0 +1,471 @@
+// Боковая панель, вариант A «Тихий фокус»: текущий вопрос тебе — крупно, с ответом за секунду;
+// раньше на встрече, стенограмма и контекст — ниже и спокойнее. Ключей и логики судьи здесь нет:
+// всё приходит с локального сервера по WebSocket, сюда — только показ и твои команды.
+const SERVER = "ws://127.0.0.1:8787/ui";
+const HTTP = "http://127.0.0.1:8787";
+const $ = (id) => document.getElementById(id);
+let ws = null;
+let AGENT = "Агент"; // имя агента из профиля — сервер присылает его первым при подключении
+
+const state = {
+  threads: new Map(), // id → {id, who, question, manual, cardId, card, decision, at, agent, chat[]}
+  order: [], // id веток по времени
+  current: null, // какую ветку показываем крупно
+  pinned: false, // ты сам выбрал ветку из «раньше» — новые не перебивают
+  lines: 0,
+  lastThem: { who: "", at: 0 },
+  live: { listening: false },
+  muted: false,
+};
+
+// ---------- Связь с сервером ----------
+function connect() {
+  ws = new WebSocket(SERVER);
+  ws.onopen = () => {
+    setConn(true);
+    resetView(); // сервер сразу пришлёт события текущей встречи
+    if (globalThis.chrome?.runtime?.getManifest) {
+      fetch(`${HTTP}/ext-log`, { method: "POST", body: `[панель] открыта, версия ${chrome.runtime.getManifest().version}` }).catch(() => {});
+    }
+  };
+  ws.onclose = () => {
+    setConn(false);
+    setTimeout(connect, 2000);
+  };
+  ws.onmessage = (m) => render(JSON.parse(m.data));
+}
+const send = (msg) => ws?.readyState === 1 && ws.send(JSON.stringify(msg));
+
+function setConn(on) {
+  $("conn").textContent = on ? "" : "сервер: нет связи";
+  $("conn").classList.toggle("off", !on);
+}
+
+function render(ev) {
+  switch (ev.kind) {
+    case "profile": return applyProfile(ev);
+    case "live": return renderLive(ev);
+    case "mode": return renderMode(ev.mode);
+    case "context": return renderContext(ev);
+    case "status": return;
+    case "error": addLine("!", ev.text, "err"); return flashHint(ev.text);
+    case "reset": resetView(); return addLine("—", ev.text, "sys");
+    case "line": return onLine(ev);
+    case "card": return onCard(ev);
+    case "agent": return onAgent(ev);
+    case "followup": return onFollowup(ev);
+  }
+}
+
+// ---------- Элементы ----------
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+// Карточка банка, встречи или ответ агента → «ответ крупно», основания, факт.
+// Форматы: «- Ответ: …», «1. …», «- Факт: …», «Источник: …», «Почему: - …», жирный **…** от агента.
+function parseAnswer(text = "") {
+  const out = { answer: "", bullets: [], fact: "", source: "", warn: "" };
+  const rest = [];
+  const lines = text.split("\n").map((l) => l.replace(/\*\*/g, "").trim()).filter(Boolean);
+  const noBankAnswer = lines.some((l) => /^Ответа нет — твоя позиция/.test(l));
+  for (const l of lines) {
+    let m;
+    if ((m = l.match(/^-?\s*(?:Ответ|Сказать)[^:]{0,20}:\s*(.+)$/i)) && !out.answer) out.answer = m[1];
+    else if ((m = l.match(/^-?\s*Факт:\s*(.+)$/i))) out.fact = m[1];
+    else if ((m = l.match(/^-?\s*Источник:\s*(.+)$/i))) out.source = m[1];
+    else if ((m = l.match(/^-?\s*⚠\s*(.+)$/))) out.warn = m[1];
+    else if (/^-?\s*(Основания|Почему)[^:]*:?\s*$/i.test(l) || /^\(карточка встречи/.test(l) || /^Ответа нет/.test(l)) continue;
+    else if ((m = l.match(/^(?:\d+[.)]|[-•])\s+(.+)$/))) out.bullets.push(m[1]);
+    else rest.push(l);
+  }
+  if (noBankAnswer) {
+    out.answer = "В банке ответа нет — нужна твоя позиция";
+    out.bullets.unshift(...rest);
+  } else {
+    if (!out.answer) out.answer = rest.shift() ?? "";
+    out.bullets.push(...rest);
+  }
+  return out;
+}
+
+function tagOf(t) {
+  if (t.cardId?.startsWith("M")) return { cls: "meet", text: `Встреча · ${t.cardId}` };
+  if (t.cardId) return { cls: "", text: `Банк · ${t.cardId.replace(/^A/, "А").replace(/^B/, "Б").replace(/^V/, "В")}` };
+  return { cls: "agent", text: AGENT };
+}
+
+const ago = (at) => {
+  const s = Math.round((Date.now() - at) / 1000);
+  return s < 60 ? "сейчас" : `${Math.round(s / 60)} мин`;
+};
+
+// ---------- Ветки ----------
+function onCard(ev) {
+  state.threads.set(ev.threadId, {
+    id: ev.threadId, who: ev.who, question: ev.question, manual: Boolean(ev.manual), cardId: ev.cardId,
+    card: ev.card, decision: ev.decision, at: ev.at ?? Date.now(), agent: null, chat: [],
+  });
+  state.order.push(ev.threadId);
+  const typing = document.activeElement?.closest?.("#now") && document.activeElement.tagName === "INPUT";
+  if (!state.pinned && !typing) state.current = ev.threadId;
+  else $("toLatest").hidden = false;
+  renderNow();
+  renderEarlier();
+}
+
+function onAgent(ev) {
+  const t = state.threads.get(ev.threadId);
+  if (!t) return;
+  t.agent = { state: ev.state, text: ev.text ?? "", ms: ev.ms, model: ev.model };
+  if (ev.threadId === state.current) renderNow();
+  renderEarlier();
+}
+
+function onFollowup(ev) {
+  const t = state.threads.get(ev.threadId);
+  if (!t) return;
+  if (ev.role === "me") t.chat.push({ role: "me", text: ev.text });
+  else if (ev.state === "start") t.chat.push({ role: "agent", pending: true });
+  else {
+    const p = [...t.chat].reverse().find((c) => c.pending);
+    const text = ev.state === "done" ? `${ev.text}\n(${Math.round(ev.ms / 1000)} с)` : `Ошибка: ${ev.text}`;
+    if (p) Object.assign(p, { pending: false, text });
+    else t.chat.push({ role: "agent", text });
+  }
+  if (ev.threadId === state.current) renderNow({ keepInput: true });
+}
+
+function renderNow({ keepInput = false } = {}) {
+  const box = $("now");
+  const t = state.threads.get(state.current);
+  if (!t) return;
+  const draft = keepInput ? box.querySelector("input")?.value ?? "" : "";
+  box.className = "now";
+  box.replaceChildren();
+
+  const from = el("div", "from");
+  from.append(el("b", null, t.who), document.createTextNode(t.manual ? " — вопрос вручную" : " спрашивает тебя"));
+  const tag = tagOf(t);
+  from.append(el("span", `tag ${tag.cls}`, tag.text));
+  if (t.decision?.ms) from.append(el("span", "ms", `${t.decision.ms} мс`));
+  box.append(from, el("p", "q", `«${t.question}»`));
+
+  const agentDone = t.agent?.state === "done";
+  const main = t.card ? parseAnswer(t.card.full) : agentDone ? parseAnswer(t.agent.text) : null;
+  if (main) {
+    box.append(el("p", "a", main.answer));
+    if (main.bullets.length) {
+      const ul = el("ul");
+      for (const b of main.bullets.slice(0, 4)) ul.append(el("li", null, b));
+      box.append(ul);
+    }
+    if (main.fact || main.source) {
+      const f = el("div", "fact");
+      f.append(el("b", null, main.fact ? "Факт: " : "Источник: "), document.createTextNode(main.fact || main.source));
+      box.append(f);
+    }
+    if (main.warn) box.append(el("div", "warn", `⚠ ${main.warn}`));
+  } else {
+    const p = el("p", "a pending");
+    if (t.agent?.state === "skipped" || t.agent?.state === "error") p.textContent = `${AGENT} не ответил: ${t.agent.text}`;
+    else p.append(typing(), document.createTextNode(`${AGENT} ищет ответ…`));
+    box.append(p);
+  }
+
+  // Карточка есть, а агент тоже работал (явный вопрос) — его ответ отдельным блоком.
+  if (t.card && t.agent) {
+    const a = el("div", "agent-box");
+    const lbl = el("span", "lbl", t.agent.state === "done" ? `${AGENT} · ${Math.round(t.agent.ms / 1000)} с` : AGENT);
+    const txt = el("div", "txt");
+    if (t.agent.state === "start") txt.append(typing(), document.createTextNode("ищет…"));
+    else txt.textContent = t.agent.text;
+    a.append(lbl, txt);
+    box.append(a);
+  } else if (agentDone && !t.card) {
+    box.querySelector(".from .ms")?.remove();
+    box.querySelector(".from").append(el("span", "ms", `${Math.round(t.agent.ms / 1000)} с`));
+  }
+
+  if (t.chat.length) {
+    const chat = el("div", "chat");
+    for (const c of t.chat) {
+      const m = el("div", `msg ${c.role}`);
+      if (c.pending) m.append(typing(), document.createTextNode("думает…"));
+      else m.textContent = c.text;
+      chat.append(m);
+    }
+    box.append(chat);
+  }
+
+  const form = el("form", "ask");
+  const input = el("input");
+  input.placeholder = `Уточнить у ${AGENT}…`;
+  input.setAttribute("aria-label", "Уточнить по этому вопросу");
+  input.value = draft;
+  const btn = el("button", "btn primary", "Спросить");
+  form.append(input, btn);
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!input.value.trim()) return;
+    send({ type: "followup", threadId: t.id, text: input.value.trim() });
+    input.value = "";
+  });
+  box.append(form);
+}
+
+function typing() {
+  const s = el("span", "typing");
+  s.setAttribute("aria-hidden", "true");
+  s.append(el("i"), el("i"), el("i"));
+  return s;
+}
+
+function renderEarlier() {
+  const others = [...state.order].reverse().filter((id) => id !== state.current);
+  $("earlierBox").hidden = others.length === 0;
+  $("earlierCount").textContent = others.length || "";
+  $("earlier").replaceChildren(
+    ...others.map((id) => {
+      const t = state.threads.get(id);
+      const b = el("button", "earlier-item");
+      const tag = tagOf(t);
+      b.append(el("span", "t", `«${t.question}»`), el("span", "r", `${tag.text} · ${ago(t.at)}`));
+      b.addEventListener("click", () => {
+        state.current = id;
+        state.pinned = id !== state.order.at(-1);
+        $("toLatest").hidden = !state.pinned;
+        renderNow();
+        renderEarlier();
+        $("scroll").scrollTo({ top: 0, behavior: "smooth" });
+      });
+      return b;
+    }),
+  );
+}
+
+$("toLatest").addEventListener("click", () => {
+  state.current = state.order.at(-1);
+  state.pinned = false;
+  $("toLatest").hidden = true;
+  renderNow();
+  renderEarlier();
+});
+
+function resetView() {
+  state.threads.clear();
+  state.order = [];
+  state.current = null;
+  state.pinned = false;
+  state.lines = 0;
+  $("toLatest").hidden = true;
+  showEmpty();
+  $("earlierBox").hidden = true;
+  $("log").replaceChildren();
+  $("lineCount").textContent = "0";
+}
+
+// ---------- Стенограмма ----------
+function onLine(ev) {
+  if (ev.channel !== 0) state.lastThem = { who: ev.who, at: Date.now() };
+  addLine(ev.who, ev.text, ev.channel === 0 ? "me" : "", ev.id);
+}
+
+function addLine(who, text, cls, lineId) {
+  const li = el("li", cls);
+  if (cls === "sys" || cls === "err") li.textContent = `${who === "!" ? "Ошибка: " : ""}${text}`;
+  else {
+    li.append(el("span", "who", `${who}:`), el("span", "txt", text));
+    if (lineId) {
+      // Любую реплику — и свою тоже — можно отправить агенту.
+      const b = el("button", "to-agent", "↗");
+      b.title = `Спросить агента ${AGENT} об этой реплике`;
+      b.setAttribute("aria-label", "Спросить агента об этой реплике");
+      b.addEventListener("click", () => {
+        send({ type: "ask", lineId });
+        b.disabled = true;
+        b.textContent = "✓";
+      });
+      li.append(b);
+    }
+  }
+  const log = $("log");
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  log.append(li);
+  if (atBottom) log.scrollTop = log.scrollHeight;
+  state.lines += cls === "sys" || cls === "err" ? 0 : 1;
+  $("lineCount").textContent = String(state.lines);
+}
+
+// ---------- Живой статус, пауза, имена ----------
+function renderLive(ev) {
+  state.live = ev;
+  state.muted = ev.muted;
+  const listening = ev.listening;
+  const st = !listening ? "off" : ev.muted ? "paused" : ev.dg !== "open" ? "connecting" : ev.dgActive ? "active" : "idle";
+  $("live").className = `live ${st}`;
+  $("liveText").textContent = { off: "Не слушаю", paused: "Пауза", connecting: "Подключаюсь…", active: "Слушаю", idle: "Слушаю" }[st];
+  const fresh = Date.now() - state.lastThem.at < 4000;
+  $("liveWho").textContent = st === "active" && fresh ? ` · ${state.lastThem.who} говорит` : st === "idle" ? " · тишина" : "";
+  const m = $("mute");
+  m.setAttribute("aria-pressed", String(ev.muted));
+  m.setAttribute("aria-label", ev.muted ? "Снять паузу" : "Пауза");
+  m.title = ev.muted ? "Снять паузу — снова слушать" : "Пауза: звук не уходит в Deepgram и не оплачивается";
+  m.disabled = !listening && !ev.muted;
+  if (listening && ev.captions === false) showHint("Имена: включи субтитры в Meet (клавиша c) — их видишь только ты");
+  else if (!hintTimer) hideHint();
+}
+$("mute").addEventListener("click", () => send({ type: "mute", on: !state.muted }));
+
+let hintTimer = null;
+function showHint(text) {
+  $("hint").textContent = text;
+  $("hint").hidden = false;
+}
+function hideHint() {
+  $("hint").hidden = true;
+}
+function flashHint(text) {
+  showHint(text);
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => {
+    hintTimer = null;
+    hideHint();
+  }, 6000);
+}
+
+// ---------- Режим судьи ----------
+function renderMode(mode) {
+  for (const b of document.querySelectorAll(".seg button")) b.setAttribute("aria-checked", String(b.dataset.mode === mode));
+}
+for (const b of document.querySelectorAll(".seg button")) b.addEventListener("click", () => send({ type: "judge-mode", mode: b.dataset.mode }));
+
+// ---------- Новая встреча: подтверждение вторым нажатием ----------
+let armed = null;
+$("newMeeting").addEventListener("click", (e) => {
+  const b = e.currentTarget;
+  if (!armed) {
+    b.classList.add("armed");
+    b.setAttribute("aria-label", "Нажми ещё раз — новая встреча");
+    flashHint("Нажми «+» ещё раз — начнётся новая встреча: новая стенограмма, чистый контекст разговора");
+    armed = setTimeout(() => {
+      armed = null;
+      b.classList.remove("armed");
+      b.setAttribute("aria-label", "Новая встреча");
+    }, 3000);
+    return;
+  }
+  clearTimeout(armed);
+  armed = null;
+  b.classList.remove("armed");
+  b.setAttribute("aria-label", "Новая встреча");
+  hideHint();
+  send({ type: "new-meeting" });
+});
+
+// ---------- Спросить агента своим текстом ----------
+function applyProfile(ev) {
+  AGENT = ev.agent || AGENT;
+  $("askInput").placeholder = `Спросить ${AGENT}…`;
+  $("askInput").setAttribute("aria-label", `Вопрос агенту ${AGENT}`);
+  if ($("now").classList.contains("empty")) showEmpty();
+}
+function showEmpty() {
+  $("now").className = "now empty";
+  $("now").replaceChildren(
+    el("p", "a", "Жду вопрос тебе"),
+    el("p", "q", `Как только собеседник спросит тебя, здесь крупно появится ответ. Свой вопрос — в поле «${$("askInput").placeholder.replace("…", "")}» внизу.`),
+  );
+}
+
+$("askForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = $("askInput").value.trim();
+  if (!text) return;
+  send({ type: "ask", text });
+  $("askInput").value = "";
+});
+
+// ---------- Контекст встречи ----------
+function renderContext(c) {
+  const short = c.topic.length > 46 ? `${c.topic.slice(0, 46)}…` : c.topic;
+  const label = {
+    empty: "Контекст: добавить материалы",
+    added: "Контекст: добавлено — подготовь",
+    warming: "Контекст: агент читает материалы…",
+    ready: `Контекст: ${short || "готов"} · ${c.questions.length} карточек`,
+    error: "Контекст: ошибка — открой",
+  }[c.state];
+  $("ctxLabel").textContent = label;
+  $("ctxDot").className = `dot ${c.state}`;
+  $("ctxState").textContent = {
+    empty: "пусто", added: "добавлено — нажми «Подготовить»", warming: "агент читает материалы…",
+    ready: `готов за ${Math.round(c.warmMs / 1000)} с`, error: `ошибка: ${c.error}`,
+  }[c.state];
+  $("ctxItems").replaceChildren(
+    ...c.files.map((f) => el("li", null, `📄 ${f}`)),
+    ...c.paths.map((p) => el("li", null, `📁 ${p.replace(/^\/Users\/[^/]+/, "~")}`)),
+  );
+  if (document.activeElement !== $("notes")) $("notes").value = c.notes;
+  $("warm").disabled = c.state === "warming" || c.state === "empty";
+  $("warm").textContent = c.state === "warming" ? "Готовлю…" : c.state === "ready" ? "Подготовить заново" : "Подготовить";
+  $("ctxReady").hidden = c.state !== "ready";
+  $("ctxTopic").textContent = c.topic;
+  $("ctxQuestions").replaceChildren(
+    ...c.questions.map((q, i) => {
+      const li = el("li");
+      li.append(el("b", null, `M${i + 1}. ${q.question}`), el("div", null, q.answer), el("div", "src", q.source));
+      return li;
+    }),
+  );
+}
+
+const sheet = $("ctxSheet");
+const openSheet = (on) => {
+  sheet.hidden = !on;
+  if (on) $("drop").focus();
+};
+$("ctxOpen").addEventListener("click", () => openSheet(sheet.hidden));
+$("ctxClose").addEventListener("click", () => openSheet(false));
+document.addEventListener("keydown", (e) => e.key === "Escape" && !sheet.hidden && openSheet(false));
+
+async function upload(files) {
+  for (const f of files) {
+    const r = await fetch(`${HTTP}/context/file?name=${encodeURIComponent(f.name)}`, { method: "POST", body: f }).catch((e) => ({ ok: false, statusText: e.message }));
+    if (!r.ok) flashHint(`Файл ${f.name} не добавлен: ${r.status ?? ""} ${r.statusText ?? ""}`);
+  }
+}
+const drop = $("drop");
+drop.addEventListener("click", () => $("fileInput").click());
+drop.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), $("fileInput").click()));
+$("fileInput").addEventListener("change", (e) => upload([...e.target.files]).then(() => (e.target.value = "")));
+for (const t of ["dragenter", "dragover"]) drop.addEventListener(t, (e) => (e.preventDefault(), drop.classList.add("over")));
+for (const t of ["dragleave", "drop"]) drop.addEventListener(t, () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => {
+  e.preventDefault();
+  upload([...e.dataTransfer.files]);
+});
+$("pathForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if ($("pathInput").value.trim()) send({ type: "context-path", path: $("pathInput").value.trim() });
+  $("pathInput").value = "";
+});
+let notesTimer = null;
+$("notes").addEventListener("input", () => {
+  clearTimeout(notesTimer);
+  notesTimer = setTimeout(() => send({ type: "context-notes", text: $("notes").value }), 700);
+});
+$("warm").addEventListener("click", () => {
+  clearTimeout(notesTimer);
+  send({ type: "context-notes", text: $("notes").value });
+  send({ type: "context-warm" });
+});
+$("ctxClear").addEventListener("click", () => send({ type: "context-clear" }));
+
+// «Раньше на встрече»: время «N мин» обновляем раз в полминуты.
+setInterval(() => state.order.length > 1 && renderEarlier(), 30_000);
+
+connect();

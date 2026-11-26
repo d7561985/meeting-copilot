@@ -1,0 +1,391 @@
+// Локальный сервер копилота: принимает звук из плагина, гонит в Deepgram, маршрутизирует вопросы,
+// шлёт ответы в боковую панель. Только 127.0.0.1. Ключи — в ../.env.
+//   node index.js            — обычный режим
+//   node index.js --replay   — прогон записи из профиля (replay) вместо звука — проверка без Deepgram
+import { createServer } from "node:http";
+import { readFileSync, existsSync, writeFileSync } from "node:fs";
+import { extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { WebSocketServer } from "ws";
+import { openDeepgram } from "./deepgram.js";
+import { createPipeline } from "./pipeline.js";
+import { loadCards } from "./router.js";
+import { replayLines } from "./replay.js";
+import { Transcript } from "./transcript.js";
+import { MAX_FILE_BYTES, MeetingContext } from "./meeting.js";
+import { SELF_NAMES, SpeakerNames } from "./speakers.js";
+import { CHANNEL_THEM } from "./deepgram.js";
+import { PROFILE_DIR, profile } from "./profile.js";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const PORT = Number(process.env.PORT || 8787);
+const env = loadEnv(join(ROOT, ".env"));
+const cards = loadCards(profile.cards);
+console.log(`[status] профиль: ${PROFILE_DIR} · ${profile.name}, агент ${profile.agentName} в ${profile.agentDir} · карточек в банке: ${Object.keys(cards).length}`);
+if (!existsSync(profile.agentDir)) console.log(`[status] нет папки агента ${profile.agentDir} — вопросы агенту будут с ошибкой (agent.dir в профиле)`);
+const transcript = new Transcript(join(ROOT, "transcripts"));
+
+const ui = new Set();
+// События текущей встречи — новая или переоткрытая панель получает их сразу и видит ветки и стенограмму.
+let history = [];
+let lastActivity = 0;
+const KEEP_EVENTS = new Set(["line", "card", "agent", "followup"]);
+const broadcast = (ev) => {
+  if (ev.kind === "status" || ev.kind === "error") console.log(`[${ev.kind}] ${ev.text}`);
+  transcript.record(ev);
+  if (KEEP_EVENTS.has(ev.kind)) {
+    history.push(ev);
+    if (history.length > 600) history = history.slice(-600);
+    lastActivity = Date.now();
+  }
+  const s = JSON.stringify(ev);
+  for (const c of ui) if (c.readyState === 1) c.send(s);
+};
+// Настройки, которые переживают перезапуск: режим судьи.
+const SETTINGS = join(ROOT, "out/settings.json");
+const settings = existsSync(SETTINGS) ? JSON.parse(readFileSync(SETTINGS, "utf-8")) : {};
+const saveSettings = () => writeFileSync(SETTINGS, JSON.stringify(settings, null, 1));
+
+let meeting = new MeetingContext(join(ROOT, "meetings", stamp()));
+const speakerNames = new SpeakerNames();
+const seenNames = new Set();
+const pipeline = createPipeline({ cards, typesafeKey: env.TYPESAFE_API_KEY, broadcast, meeting: () => meeting, mode: settings.judgeMode });
+const modeEvent = () => ({ kind: "mode", mode: pipeline.getMode() });
+const sendAll = (ev) => {
+  const s = JSON.stringify(ev);
+  for (const c of ui) if (c.readyState === 1) c.send(s);
+};
+const sendContext = () => sendAll(meeting.summary());
+
+async function warmUp() {
+  if (meeting.state === "warming") return;
+  const m = meeting;
+  const p = m.warmUp();
+  sendContext();
+  console.log("[status] готовлю контекст встречи…");
+  const r = await p;
+  if (m !== meeting) return;
+  console.log(`[status] контекст: ${r.state}${r.state === "ready" ? ` за ${Math.round(r.warmMs / 1000)} с, карточек встречи ${r.questions.length}` : ` — ${r.error}`}`);
+  sendContext();
+}
+
+function stamp() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
+}
+
+// «Новая встреча»: чистый контекст судьи и агента, новые ветки, новый файл стенограммы.
+function newMeeting(reason) {
+  pipeline.newMeeting();
+  speakerNames.reset();
+  history = [];
+  // Контекст, налитый уже после прошлой встречи, — для этой: оставляем. Старый — сбрасываем.
+  const fresh = meeting.state !== "empty" && meeting.updatedAt > lastActivity;
+  if (!fresh) meeting = new MeetingContext(join(ROOT, "meetings", stamp()));
+  sendContext();
+  const path = transcript.start("Встреча");
+  console.log(`[status] новая встреча (${reason}): ${path}`);
+  broadcast({ kind: "reset", text: `Новая встреча · ${reason}`, at: Date.now() });
+}
+// Звук пошёл после долгой тишины — значит, это уже другая встреча.
+const NEW_MEETING_AFTER_MS = 15 * 60_000;
+
+// Панель можно открыть и без плагина: http://127.0.0.1:8787/panel
+const STATIC = { "/panel": "panel.html", "/panel.js": "panel.js", "/panel.css": "panel.css" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css" };
+const http = createServer((req, res) => {
+  const file = STATIC[req.url];
+  if (file) {
+    res.writeHead(200, { "Content-Type": TYPES[extname(file)] });
+    return res.end(readFileSync(join(ROOT, "extension", file)));
+  }
+  // Проверочная вкладка: играет запись вопросов (test_audio в профиле) — плагин слушает её как вкладку звонка.
+  if (req.url === "/test") {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    return res.end(`<!doctype html><meta charset="utf-8"><title>copilot test</title>
+      <body style="font:16px system-ui;margin:40px"><h1>Проверка копилота</h1>
+      <p>1. Клик по иконке плагина на этой вкладке. 2. «Играть». В панели должны появиться реплики «Собеседник» и карточки.</p>
+      ${profile.testAudio && existsSync(profile.testAudio)
+        ? `<audio id="a" src="/test.wav" controls></audio><br><br><button onclick="a.play()">Играть</button>`
+        : `<p><b>В профиле нет тестовой записи</b> (test_audio). Запиши вопросы голосом Mac: <code>say -v Milena -o q.aiff -f вопросы.txt && afconvert -f WAVE -d LEI16@16000 q.aiff q.wav</code></p>`}</body>`);
+  }
+  if (req.url === "/test.wav" && profile.testAudio && existsSync(profile.testAudio)) {
+    res.writeHead(200, { "Content-Type": "audio/wav" });
+    return res.end(readFileSync(profile.testAudio));
+  }
+  // Чужая страница может слать POST на localhost — команды принимаем только от плагина, панели и значка.
+  if (req.method === "POST" && !allowed(req.headers.origin)) return res.writeHead(403).end();
+  // Файл контекста встречи из панели: тело — сам файл, имя — в ?name=.
+  if (req.url.startsWith("/context/file") && req.method === "POST") {
+    const name = new URL(req.url, "http://x").searchParams.get("name") || "file";
+    const chunks = [];
+    let size = 0;
+    req.on("data", (d) => {
+      size += d.length;
+      if (size > MAX_FILE_BYTES) return req.destroy();
+      chunks.push(d);
+    });
+    req.on("end", () => {
+      try {
+        const f = meeting.addFile(name, Buffer.concat(chunks));
+        console.log(`[status] контекст: файл ${f.name}${f.text ? " (+ текст)" : ""}`);
+        sendContext();
+        res.writeHead(204).end();
+      } catch (e) {
+        res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" }).end(e.message);
+      }
+    });
+    return;
+  }
+  // Плагин со страницы Meet: кто сейчас говорит по субтитрам Meet и включены ли субтитры.
+  if (req.url === "/speaker" && req.method === "POST") {
+    let body = "";
+    req.on("data", (d) => (body += d).length > 20_000 && req.destroy());
+    req.on("end", () => {
+      try {
+        const m = JSON.parse(body);
+        if (Array.isArray(m.names)) {
+          speakerNames.add(m.names, Date.now());
+          for (const n of m.names) if (!seenNames.has(n)) seenNames.add(n) && console.log(`[status] имя из субтитров Meet: ${n}${SELF_NAMES.test(n) ? " (это ты — не подписываем)" : ""}`);
+        }
+        if (typeof m.captions === "boolean" && m.captions !== live.captions) {
+          live.captions = m.captions;
+          console.log(`[status] субтитры Meet: ${m.captions ? "есть — имена говорящих берём из них" : "выключены — имён не будет"}`);
+          sendLive();
+        }
+      } catch {
+        /* битая пачка — пропускаем */
+      }
+      res.writeHead(204).end();
+    });
+    return;
+  }
+  if (req.url === "/new-meeting" && req.method === "POST") {
+    newMeeting("кнопка");
+    return res.writeHead(204).end();
+  }
+  // Журнал плагина: шаги и ошибки фона и звукового документа.
+  if (req.url === "/ext-log" && req.method === "POST") {
+    let body = "";
+    req.on("data", (d) => (body += d).length > 2000 && req.destroy());
+    req.on("end", () => console.log(`[ext] ${body.slice(0, 500)}`));
+    return res.writeHead(204).end();
+  }
+  // Стенограмма последней сессии файлом. Чужая страница скачать может, а прочитать — нет (нет CORS).
+  if (req.url === "/transcript") {
+    const body = transcript.read();
+    if (!body) return res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" }).end("Стенограммы ещё нет");
+    const name = transcript.path.split("/").pop();
+    res.writeHead(200, { "Content-Type": "text/markdown; charset=utf-8", "Content-Disposition": `attachment; filename="${name}"` });
+    return res.end(body);
+  }
+  if (req.url === "/health") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    return res.end(JSON.stringify({ ok: true, listening: audioClients > 0, deepgram: Boolean(env.DEEPGRAM_API_KEY), typesafe: Boolean(env.TYPESAFE_API_KEY) }));
+  }
+  res.writeHead(404).end();
+});
+
+// Любая открытая в браузере страница может стучаться на localhost — пускаем только плагин и свою панель.
+const allowed = (origin) =>
+  !origin || origin.startsWith("chrome-extension://") || [`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].includes(origin);
+const wss = new WebSocketServer({ noServer: true });
+http.on("upgrade", (req, socket, head) => {
+  if (!allowed(req.headers.origin) || !["/audio", "/ui"].includes(req.url)) return socket.destroy();
+  wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
+});
+
+wss.on("connection", (ws, req) => {
+  if (req.url === "/ui") {
+    console.log(`[ui] панель подключилась (${req.headers.origin || "без origin"})`);
+    ui.add(ws);
+    ws.on("close", () => ui.delete(ws));
+    ws.send(JSON.stringify({ kind: "profile", owner: profile.name, agent: profile.agentName }));
+    for (const ev of history) ws.send(JSON.stringify(ev));
+    ws.on("message", (raw) => {
+      let msg;
+      try {
+        msg = JSON.parse(raw.toString());
+      } catch {
+        return;
+      }
+      if (msg.type === "followup") pipeline.onFollowUp(Number(msg.threadId), String(msg.text ?? "").slice(0, 2000));
+      if (msg.type === "new-meeting") newMeeting("кнопка в панели");
+      if (msg.type === "ask") pipeline.askExplicit({ lineId: Number(msg.lineId) || null, text: String(msg.text ?? "") });
+      if (msg.type === "judge-mode") {
+        settings.judgeMode = pipeline.setMode(msg.mode);
+        saveSettings();
+        console.log(`[status] режим судьи: ${settings.judgeMode}`);
+        sendAll(modeEvent());
+      }
+      if (msg.type === "context-path") {
+        try {
+          console.log(`[status] контекст: путь ${meeting.addPath(msg.path)}`);
+        } catch (e) {
+          ws.send(JSON.stringify({ kind: "error", text: `контекст: ${e.message}` }));
+        }
+        sendContext();
+      }
+      if (msg.type === "context-notes") {
+        meeting.setNotes(msg.text);
+        sendContext();
+      }
+      if (msg.type === "context-clear") {
+        meeting = new MeetingContext(join(ROOT, "meetings", stamp()));
+        console.log("[status] контекст встречи очищен");
+        sendContext();
+      }
+      if (msg.type === "context-warm") warmUp().catch((e) => ws.send(JSON.stringify({ kind: "error", text: `контекст: ${e.message}` })));
+      if (msg.type === "mute") {
+        live.muted = Boolean(msg.on);
+        console.log(`[status] ${live.muted ? "пауза: звук в Deepgram не отправляется" : "пауза снята"}`);
+        sendLive();
+      }
+    });
+    ws.send(JSON.stringify(liveEvent()));
+    ws.send(JSON.stringify(modeEvent()));
+    ws.send(JSON.stringify(meeting.summary()));
+    ws.send(JSON.stringify({ kind: "status", text: `сервер на связи · Deepgram: ${env.DEEPGRAM_API_KEY ? "ключ есть" : "нет ключа"} · судья: ${env.TYPESAFE_API_KEY ? "Jev" : "Haiku"}` }));
+    if (process.argv.includes("--replay") && !replayStarted) startReplay().catch((e) => broadcast({ kind: "error", text: e.message }));
+    return;
+  }
+  // /audio: интерливинг int16, 16 кГц, канал 0 — микрофон, канал 1 — вкладка
+  audioClients += 1;
+  ws.on("close", () => (audioClients -= 1));
+  if (!env.DEEPGRAM_API_KEY) {
+    // Без ключа — только проверка захвата: громкость по каналам раз в 2 с.
+    broadcast({ kind: "error", text: "Нет DEEPGRAM_API_KEY в .env — звук не распознаётся, показываю только громкость" });
+    const meter = audioMeter((text) => {
+      console.log(text);
+      broadcast({ kind: "status", text });
+    });
+    ws.on("message", (data, isBinary) => isBinary && meter.add(data));
+    ws.on("close", () => meter.stop());
+    return;
+  }
+  if (!transcript.path || Date.now() - lastActivity > NEW_MEETING_AFTER_MS) newMeeting("звук после паузы больше 15 минут");
+  broadcast({ kind: "status", text: "слушаю вкладку и микрофон" });
+  live.dg = "connecting";
+  // Время Deepgram — секунды отправленного ему звука. Чтобы сверять с Meet по часам Mac, отмечаем,
+  // когда отправка началась и возобновилась после паузы: {dg — секунды Deepgram, wall — часы Mac}.
+  const BYTES_PER_SEC = 16000 * 2 * 2; // 16 кГц, int16, 2 канала
+  let sentBytes = 0;
+  let wasMuted = true;
+  const marks = [];
+  const wallOf = (t) => {
+    let m = marks[0];
+    for (const x of marks) if (x.dg <= t) m = x;
+    return m ? m.wall + (t - m.dg) * 1000 : null;
+  };
+  const dg = openDeepgram({
+    key: env.DEEPGRAM_API_KEY,
+    onUtterance: (u) => {
+      let name = null;
+      if (u.channel === CHANNEL_THEM && marks.length && u.start !== undefined) {
+        name = speakerNames.nameFor({ speaker: u.speaker, startAt: wallOf(u.start), endAt: wallOf(u.end) });
+      }
+      pipeline.onUtterance({ ...u, name });
+    },
+    onStatus: (text) => broadcast({ kind: "status", text }),
+    onActivity: () => (live.dgAt = Date.now()),
+    onState: (st) => {
+      live.dg = st;
+      sendLive();
+    },
+  });
+  // Живой индикатор для панели: громкость каналов и активность Deepgram, 4 раза в секунду.
+  const levels = audioMeter(() => {}, 250, (rms) => {
+    live.me = rms[0];
+    live.them = rms[1];
+    sendLive();
+  });
+  // Громкость по каналам раз в 5 с — только в журнал сервера, для разбора «канал молчит».
+  let quietReports = 0;
+  const meter = audioMeter((text) => quietReports++ < 60 && console.log(`[уровень] ${text}`), 5000);
+  ws.on("message", (data, isBinary) => {
+    if (!isBinary) return;
+    if (!live.muted) {
+      if (wasMuted) marks.push({ dg: sentBytes / BYTES_PER_SEC, wall: Date.now() });
+      dg.send(data); // пауза: звук никуда не уходит и не оплачивается
+      sentBytes += data.length;
+    }
+    wasMuted = live.muted;
+    meter.add(data);
+    levels.add(data);
+  });
+  ws.on("close", () => {
+    meter.stop();
+    levels.stop();
+    dg.close();
+    Object.assign(live, { me: 0, them: 0, dg: "closed" });
+    setTimeout(sendLive, 50);
+    broadcast({ kind: "status", text: "звук остановлен" });
+  });
+});
+
+let audioClients = 0; // сколько вкладок сейчас слушаем — для значка в строке меню
+// Состояние звука для панели: громкость «я»/«они», Deepgram, пауза. В стенограмму и историю не идёт.
+const live = { me: 0, them: 0, dg: "closed", dgAt: 0, muted: false, captions: null };
+function liveEvent() {
+  return { kind: "live", listening: audioClients > 0, muted: live.muted, dg: live.dg, dgActive: Date.now() - live.dgAt < 1500,
+    me: Number(live.me.toFixed(3)), them: Number(live.them.toFixed(3)), captions: live.captions };
+}
+function sendLive() {
+  const s = JSON.stringify(liveEvent());
+  for (const c of ui) if (c.readyState === 1) c.send(s);
+}
+let replayStarted = false;
+async function startReplay() {
+  replayStarted = true;
+  const from = process.env.REPLAY_FROM || profile.replay?.from || "0:00";
+  const to = process.env.REPLAY_TO || profile.replay?.to || "999:00";
+  newMeeting(`прогон записи, ${from}–${to}`);
+  broadcast({ kind: "status", text: `прогон записи, ${from}–${to}` });
+  for (const u of replayLines(from, to)) {
+    pipeline.onUtterance(u);
+    await new Promise((r) => setTimeout(r, Number(process.env.REPLAY_GAP_MS || 4000)));
+  }
+  broadcast({ kind: "status", text: "прогон окончен" });
+}
+
+function audioMeter(report, everyMs = 2000, onLevels) {
+  let bytes = 0;
+  const sum = [0, 0];
+  let n = 0;
+  const timer = setInterval(() => {
+    const rms = sum.map((s) => (n ? Math.sqrt(s / n) / 32768 : 0).toFixed(3));
+    onLevels?.(rms.map(Number));
+    if (!onLevels) report(`звук: ${(bytes / 1024).toFixed(0)} КБ за ${everyMs / 1000} с · я ${rms[0]} · они ${rms[1]}`);
+    bytes = 0;
+    sum.fill(0);
+    n = 0;
+  }, everyMs);
+  return {
+    add(buf) {
+      bytes += buf.length;
+      const s = new Int16Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length)); // копия: смещение может быть нечётным
+      for (let i = 0; i + 1 < s.length; i += 2) {
+        sum[0] += s[i] * s[i];
+        sum[1] += s[i + 1] * s[i + 1];
+        n += 1;
+      }
+    },
+    stop() {
+      clearInterval(timer);
+      report("звук остановлен");
+    },
+  };
+}
+
+function loadEnv(path) {
+  const out = { ...process.env };
+  if (!existsSync(path)) return out;
+  for (const line of readFileSync(path, "utf-8").split("\n")) {
+    const m = line.match(/^\s*([A-Z_]+)\s*=\s*"?([^"\n]*)"?\s*$/);
+    if (m && m[2]) out[m[1]] = m[2];
+  }
+  return out;
+}
+
+http.listen(PORT, "127.0.0.1", () => console.log(`copilot: http://127.0.0.1:${PORT}/panel`));

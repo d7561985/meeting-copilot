@@ -1,0 +1,251 @@
+// npm test   (из папки server) — на выдуманном профиле profile.example, свой профиль не нужен
+import test from "node:test";
+import assert from "node:assert/strict";
+import { UtteranceAssembler, deepgramUrl, CHANNEL_THEM } from "./deepgram.js";
+import { buildJevRequest, decide, PARTICIPANTS } from "./router.js";
+import { replayLines } from "./replay.js";
+
+const results = (ch, transcript, { isFinal = true, speechFinal = false, speakers = [] } = {}) => ({
+  type: "Results",
+  channel_index: [ch, 2],
+  is_final: isFinal,
+  speech_final: speechFinal,
+  channel: { alternatives: [{ transcript, words: speakers.map((s) => ({ word: "x", speaker: s })) }] },
+});
+
+test("Deepgram: пауза 0,3 с внутри вопроса фразу не рвёт — ждём UtteranceEnd", () => {
+  // Живой звонок: «Насколько мы будем выпускать релизы | быстрее?» — speech_final посередине вопроса.
+  const got = [];
+  const a = new UtteranceAssembler((u) => got.push(u));
+  a.handle(results(1, "Насколько мы будем выпускать релизы", { speechFinal: true, speakers: [1, 1, 1, 1, 1] }));
+  assert.equal(got.length, 0, "speech_final фразу не закрывает");
+  a.handle(results(1, "быстрее", { isFinal: false }));
+  a.handle(results(1, "быстрее?", { speechFinal: true, speakers: [1] }));
+  a.handle({ type: "UtteranceEnd", channel: [1, 2], last_word_end: 3.1 });
+  assert.deepEqual(got, [{ channel: 1, speaker: 1, text: "Насколько мы будем выпускать релизы быстрее?" }]);
+});
+
+test("Deepgram: сменился говорящий — закрываем фразу прежнего", () => {
+  const got = [];
+  const a = new UtteranceAssembler((u) => got.push(u));
+  a.handle(results(1, "Пётр, тебе понятно?", { speakers: [0, 0, 0] }));
+  a.handle(results(1, "Сколько часов должен фронт сдавать?", { speakers: [1, 1, 1, 1, 1] }));
+  a.handle({ type: "UtteranceEnd", channel: [1, 2], last_word_end: 5 });
+  assert.deepEqual(got.map((u) => [u.speaker, u.text]), [[0, "Пётр, тебе понятно?"], [1, "Сколько часов должен фронт сдавать?"]]);
+});
+
+test("Deepgram: в канале «я» скачущий номер голоса фразу не рвёт", () => {
+  const got = [];
+  const a = new UtteranceAssembler((u) => got.push(u));
+  a.handle(results(0, "Перенесли на шесть тридцать.", { speakers: [0, 0, 0, 0] }));
+  a.handle(results(0, "Ольга отдельно, Иван будет.", { speakers: [1, 1, 1, 1] }));
+  a.handle({ type: "UtteranceEnd", channel: [0, 2], last_word_end: 4 });
+  assert.deepEqual(got.map((u) => u.text), ["Перенесли на шесть тридцать. Ольга отдельно, Иван будет."]);
+});
+
+test("Deepgram: UtteranceEnd не пришёл — отдаём по запасному таймеру", async () => {
+  const got = [];
+  const a = new UtteranceAssembler((u) => got.push(u), { fallbackMs: 50 });
+  a.handle(results(1, "С какого месяца?"));
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual(got.map((u) => u.text), ["С какого месяца?"]);
+});
+
+test("Deepgram: каналы не смешиваются, UtteranceEnd закрывает фразу своего канала", () => {
+  const got = [];
+  const a = new UtteranceAssembler((u) => got.push(u));
+  a.handle(results(0, "Да, сейчас покажу"));
+  a.handle(results(1, "Сколько часов фронт?"));
+  a.handle({ type: "UtteranceEnd", channel: [1, 2], last_word_end: 3.1 });
+  assert.deepEqual(got.map((u) => [u.channel, u.text]), [[1, "Сколько часов фронт?"]]);
+  a.handle({ type: "UtteranceEnd", channel: [0, 2], last_word_end: -1 });
+  assert.deepEqual(got.map((u) => [u.channel, u.text]), [[1, "Сколько часов фронт?"], [0, "Да, сейчас покажу"]]);
+});
+
+test("Deepgram: адрес с двумя каналами, русским+английским и отказом от дообучения", () => {
+  const u = new URL(deepgramUrl());
+  for (const [k, v] of [["model", "nova-3"], ["language", "multi"], ["channels", "2"], ["multichannel", "true"], ["mip_opt_out", "true"]])
+    assert.equal(u.searchParams.get(k), v);
+  assert.ok(u.searchParams.getAll("keyterm").includes("Пётр"), "слова-подсказки — из профиля");
+});
+
+test("Jev: четыре вопроса, карточки — варианты выбора, контекст 6 строк", () => {
+  const body = buildJevRequest({ context: "abcdefgh".split(""), last: "Собеседник 1: Сколько часов?", cards: { A4: { judge: "часы фронта", full: "…" } } });
+  assert.deepEqual(Object.keys(body.questions), ["to_me", "card", "card_fits", "complexity"]);
+  assert.deepEqual(body.questions.card.criteria, { A4: "часы фронта" });
+  assert.equal(body.state["разговор"].length, 6);
+});
+
+test("маршрут: карточка / агент / ничего", () => {
+  const base = { cardId: "A1", cardP: 0.9, fits: 0.9, complexity: 1 };
+  assert.equal(decide({ ...base, toMe: 0.9 }).route, "card");
+  assert.equal(decide({ ...base, toMe: 0.9, fits: 0.2 }).route, "agent");
+  assert.equal(decide({ ...base, toMe: 0.2 }).route, "none");
+  assert.equal(decide({ ...base, toMe: 0.9, fits: 0.2, complexity: 0 }).agentModel, "haiku");
+});
+
+test("конвейер: одна карточка подряд показывается один раз, свои реплики не судим", async () => {
+  const { createPipeline } = await import("./pipeline.js");
+  const events = [];
+  const judged = [];
+  const judge = async ({ last }) => {
+    judged.push(last);
+    return { route: "card", cardId: "A4", flagged: true, judge: "stub", ms: 1, scores: { toMe: 1 } };
+  };
+  const p = createPipeline({ cards: { A4: { judge: "часы", full: "А4" } }, broadcast: (e) => events.push(e), log: () => {}, judge });
+  p.onUtterance({ channel: 0, speaker: null, text: "Да, сейчас покажу." });
+  p.onUtterance({ channel: 1, speaker: 0, text: "Сколько часов?" });
+  p.onUtterance({ channel: 1, speaker: 0, text: "Должен фронт сдавать свою работу?" });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(judged.length, 2, "реплика «Я» в судью не идёт");
+  assert.equal(events.filter((e) => e.kind === "card").length, 1);
+});
+
+test("новая встреча: ветки и повторы карточек обнулены", async () => {
+  const { createPipeline } = await import("./pipeline.js");
+  const events = [];
+  const judge = async () => ({ route: "card", cardId: "A4", flagged: true, judge: "stub", ms: 1, scores: { toMe: 1 } });
+  const p = createPipeline({ cards: { A4: { judge: "часы", full: "А4" } }, broadcast: (e) => events.push(e), log: () => {}, judge });
+  p.onUtterance({ channel: 1, speaker: 0, text: "Сколько часов?" });
+  await new Promise((r) => setTimeout(r, 10));
+  const threadId = events.find((e) => e.kind === "card").threadId;
+  p.newMeeting();
+  await p.onFollowUp(threadId, "А почему так?");
+  assert.ok(events.some((e) => e.kind === "error" && e.text.includes("ветка не найдена")), "ветки прошлой встречи нет");
+  p.onUtterance({ channel: 1, speaker: 0, text: "Сколько часов?" });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(events.filter((e) => e.kind === "card").length, 2, "в новой встрече та же карточка снова показывается");
+});
+
+test("«спросить агента» по своей реплике: судья мимо, карточка если подходит, агент сразу", async () => {
+  const { createPipeline } = await import("./pipeline.js");
+  const events = [];
+  const asked = [];
+  // Судья считает, что вопрос не мне (toMe 0.1), но карточка A1 подходит — для явного вопроса берём её.
+  const judge = async () => ({ route: "none", cardId: null, flagged: false, judge: "stub", ms: 1, scores: { toMe: 0.1, fits: 0.9, cardP: 0.9, cardChoice: "A1" } });
+  const now = async (a) => (asked.push(a.question), { text: "ответ", ms: 5, model: "sonnet", sessionId: "s1" });
+  const p = createPipeline({ cards: { A1: { judge: "релиз в марте", full: "А1" } }, broadcast: (e) => events.push(e), log: () => {}, judge, agent: { now } });
+  p.onUtterance({ channel: 0, speaker: null, text: "А когда релиз?" });
+  const lineId = events.find((e) => e.kind === "line").id;
+  await p.askExplicit({ lineId });
+  const card = events.find((e) => e.kind === "card");
+  assert.equal(card.manual, true);
+  assert.equal(card.cardId, "A1");
+  assert.deepEqual(asked, ["А когда релиз?"]);
+  assert.ok(events.some((e) => e.kind === "agent" && e.state === "done" && e.threadId === card.threadId));
+});
+
+test("режим судьи: вручную — никого, собеседники — только их, все — и мои реплики", async () => {
+  const { createPipeline } = await import("./pipeline.js");
+  const calls = [];
+  const judge = async (a) => (calls.push(a.mine), { route: "none", judge: "stub", ms: 1, scores: { toMe: 0 } });
+  const p = createPipeline({ cards: {}, broadcast: () => {}, log: () => {}, judge, mode: "manual" });
+  const say = () => {
+    p.onUtterance({ channel: 0, speaker: null, text: "Что выпускаем в марте?" });
+    p.onUtterance({ channel: 1, speaker: 0, text: "А бэк когда?" });
+  };
+  say();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(calls, [], "вручную — судья молчит");
+  p.setMode("others");
+  say();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(calls, [false], "собеседники — только канал «они»");
+  p.setMode("all");
+  say();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(calls.slice(1), [true, false], "все — и моя реплика, с вопросом «нужна ли справка»");
+});
+
+test("карточки встречи M… идут судье вместе с банком и показываются в ветке", async () => {
+  const { createPipeline } = await import("./pipeline.js");
+  const events = [];
+  let seen = null;
+  const meeting = { cards: () => ({ M1: { judge: "март — релиз 1.0", full: "Ответ: релиз 1.0" } }), agentArgs: () => [], topic: "план релиза" };
+  const judge = async (a) => ((seen = a), { route: "card", cardId: "M1", flagged: true, judge: "stub", ms: 1, scores: { toMe: 1 } });
+  const p = createPipeline({ cards: { A1: { judge: "релиз в марте", full: "А1" } }, broadcast: (e) => events.push(e), log: () => {}, judge, meeting: () => meeting });
+  p.onUtterance({ channel: 1, speaker: 0, text: "Что выпускаем в марте?" });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(Object.keys(seen.cards), ["A1", "M1"]);
+  assert.equal(seen.topic, "план релиза");
+  assert.equal(events.find((e) => e.kind === "card").card.full, "Ответ: релиз 1.0");
+});
+
+test("контекст встречи: файл сохраняется, документ получает текст, путь — только внутри дома", async () => {
+  const { MeetingContext } = await import("./meeting.js");
+  const { mkdtempSync, readFileSync } = await import("node:fs");
+  const { tmpdir, homedir } = await import("node:os");
+  const m = new MeetingContext(mkdtempSync(`${tmpdir()}/mc-`));
+  const md = m.addFile("план.md", Buffer.from("# План\nМарт — релиз 1.0"));
+  assert.equal(md.text, null, "markdown агент читает сам");
+  const rtf = m.addFile("note.rtf", Buffer.from("{\\rtf1\\ansi Hello plan}"));
+  assert.match(readFileSync(rtf.text, "utf-8"), /Hello plan/);
+  assert.equal(m.state, "added");
+  assert.throws(() => m.addPath("/etc"), /домашней/);
+  assert.equal(m.addPath("~"), homedir());
+  m.questions = [{ question: "Что выпускаем в марте?", answer: "4", source: "x.md" }];
+  assert.deepEqual(Object.keys(m.cards()), ["M1"]);
+  assert.ok(m.agentArgs({ fresh: true }).includes("--add-dir"));
+});
+
+test("имена: кто говорил в Meet за время фразы; свои «You» не считаются; без субтитров — по прошлым совпадениям", async () => {
+  const { SpeakerNames } = await import("./speakers.js");
+  const n = new SpeakerNames();
+  n.add(["Peter Smith", "You"], 10_000);
+  n.add(["Peter Smith"], 10_400);
+  n.add(["Ольга Иванова"], 20_000);
+  assert.equal(n.nameFor({ speaker: 0, startAt: 9_500, endAt: 10_000 }), "Peter Smith", "субтитры отстают — окно сдвинуто вперёд");
+  assert.equal(n.nameFor({ speaker: 1, startAt: 19_000, endAt: 19_500 }), "Ольга Иванова");
+  assert.equal(n.nameFor({ speaker: 0, startAt: 5_000, endAt: 6_000 }), null, "одного совпадения мало для догадки");
+  n.nameFor({ speaker: 0, startAt: 9_600, endAt: 10_100 });
+  assert.equal(n.nameFor({ speaker: 0, startAt: 50_000, endAt: 51_000 }), "Peter Smith", "два совпадения — голос 0 это Peter");
+  n.add(["You"], 60_000);
+  assert.equal(n.nameFor({ speaker: 5, startAt: 59_500, endAt: 60_000 }), null, "свои субтитры — не собеседник");
+});
+
+test("Deepgram: у фразы есть начало и конец по словам, имя подписывает реплику", async () => {
+  const got = [];
+  const a = new UtteranceAssembler((u) => got.push(u));
+  a.handle({ type: "Results", channel_index: [1, 2], is_final: true, channel: { alternatives: [{ transcript: "Сколько часов?", words: [{ word: "сколько", start: 3.2, end: 3.6, speaker: 0 }, { word: "часов", start: 3.6, end: 4.1, speaker: 0 }] }] } });
+  a.handle({ type: "UtteranceEnd", channel: [1, 2], last_word_end: 4.1 });
+  assert.equal(got[0].start, 3.2);
+  assert.equal(got[0].end, 4.1);
+  const { createPipeline } = await import("./pipeline.js");
+  const events = [];
+  const p = createPipeline({ cards: {}, broadcast: (e) => events.push(e), log: () => {}, judge: async () => ({ route: "none", judge: "stub", ms: 1, scores: {} }) });
+  p.onUtterance({ ...got[0], name: "Peter Smith" });
+  assert.equal(events.find((e) => e.kind === "line").who, "Peter Smith");
+});
+
+test("путь контекста: file:// из браузера, кавычки, ~ и русские буквы", async () => {
+  const { normalizePath } = await import("./meeting.js");
+  const { homedir } = await import("node:os");
+  const h = homedir();
+  assert.equal(normalizePath("file:///Users/x/projects/acme/reports/kpi-v2.html"), "/Users/x/projects/acme/reports/kpi-v2.html");
+  assert.equal(normalizePath("file:///Users/x/%D0%9F%D0%BB%D0%B0%D0%BD%20CTO.pdf"), "/Users/x/План CTO.pdf");
+  assert.equal(normalizePath('"~/projects/acme"'), `${h}/projects/acme`);
+  assert.equal(normalizePath("  /Users/x/a.pdf "), "/Users/x/a.pdf");
+});
+
+test("прогон записи: «Говорящий 0» — канал «я», остальные — «они», отрезок по времени", () => {
+  const lines = replayLines("0:09", "0:21");
+  assert.deepEqual(lines.map((l) => [l.channel, l.speaker]), [[0, null], [CHANNEL_THEM, 1], [0, null]]);
+  assert.equal(lines[1].text, "Анна, когда релиз?");
+});
+
+test("профиль: имя владельца в падежах и роде — в формулировках судьи", () => {
+  const body = buildJevRequest({ context: [], last: "Собеседник 1: Когда релиз?", cards: { A1: { judge: "релиз", full: "…" } } });
+  assert.equal(body.questions.to_me.instructions, "Последняя реплика — вопрос или просьба к Анне, на которую она должна ответить сейчас");
+  assert.match(body.questions.to_me.criteria.true, /^Спрашивают Анну о её плане/);
+  assert.match(body.questions.to_me.criteria.false, /^Говорит сама Анна;/);
+  assert.equal(PARTICIPANTS, "Анна — CTO Acme. Её реплики помечены «Я». Остальные — коллеги и заказчик.");
+  const mine = buildJevRequest({ context: [], last: "Я: сколько людей?", cards: {}, mine: true });
+  assert.match(mine.questions.to_me.criteria.true, /для чего ей нужен факт/);
+});
+
+test("без банка карточек судья спрашивает только «мне ли» и сложность", () => {
+  const body = buildJevRequest({ context: [], last: "Собеседник 1: Когда релиз?", cards: {} });
+  assert.deepEqual(Object.keys(body.questions), ["to_me", "complexity"]);
+  assert.equal(body.state["карточки"], undefined);
+  assert.equal(decide({ toMe: 0.9, cardId: null, cardP: 0, fits: 0, complexity: 1 }).route, "agent");
+});

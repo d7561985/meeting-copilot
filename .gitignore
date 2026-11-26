@@ -1,0 +1,12 @@
+# Ключи и всё личное: профиль, стенограммы, материалы встреч, журналы
+.env
+profile/
+transcripts/
+meetings/
+out/
+# Сборка и мусор
+node_modules/
+__pycache__/
+tray/build/
+.DS_Store
+.claude/settings.local.json

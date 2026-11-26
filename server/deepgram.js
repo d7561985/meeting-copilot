@@ -1,0 +1,123 @@
+// Deepgram live: два канала (0 — микрофон «я», 1 — вкладка «они»), законченные реплики наружу.
+import WebSocket from "ws";
+import { profile } from "./profile.js";
+
+export const CHANNEL_ME = 0;
+export const CHANNEL_THEM = 1;
+
+// Подсказка имён и терминов (Nova-3 keyterm) — keyterms в профиле.
+export const KEYTERMS = profile.keyterms;
+
+export function deepgramUrl({ sampleRate = 16000, keyterms = KEYTERMS } = {}) {
+  const p = new URLSearchParams({
+    model: "nova-3", language: "multi", encoding: "linear16", sample_rate: String(sampleRate),
+    channels: "2", multichannel: "true", diarize: "true", punctuate: "true", smart_format: "true",
+    interim_results: "true", utterance_end_ms: "1000", endpointing: "300", mip_opt_out: "true",
+  });
+  for (const k of keyterms) p.append("keyterm", k);
+  return `wss://api.deepgram.com/v1/listen?${p}`;
+}
+
+// Собирает фразы по каналам. Куски is_final копим; фраза закончена, когда пауза в словах 1 с
+// (UtteranceEnd) или сменился говорящий. speech_final не берём: он срабатывает на паузе 0,3 с
+// и рвёт вопрос посередине (живой звонок: «Насколько мы будем выпускать релизы | быстрее?»).
+// Запасной путь: нет новых кусков fallbackMs — отдаём, если UtteranceEnd не пришёл.
+export class UtteranceAssembler {
+  constructor(onUtterance, { fallbackMs = 2000 } = {}) {
+    this.onUtterance = onUtterance;
+    this.fallbackMs = fallbackMs;
+    this.parts = new Map(); // канал → [{text, speakers}]
+    this.timers = new Map();
+  }
+  handle(msg) {
+    if (msg.type === "Results") {
+      const ch = msg.channel_index?.[0] ?? 0;
+      const alt = msg.channel?.alternatives?.[0];
+      if (!msg.is_final || !alt?.transcript?.trim()) return;
+      const words = alt.words ?? [];
+      const part = {
+        text: alt.transcript.trim(),
+        speakers: words.map((w) => w.speaker).filter((s) => s !== undefined),
+        // Время фразы в секундах от начала потока — по нему сервер ищет имя говорящего в субтитрах Meet.
+        start: words[0]?.start ?? msg.start,
+        end: words.at(-1)?.end ?? (msg.start !== undefined ? msg.start + (msg.duration ?? 0) : undefined),
+      };
+      const pending = this.parts.get(ch);
+      // Смена голоса закрывает фразу только в канале «они». В канале «я» говорит один человек, а номер
+      // голоса у Deepgram там скачет — свои реплики рвались на куски по два-три слова.
+      const before = ch === CHANNEL_THEM && pending?.length ? dominant(pending) : null;
+      if (before !== null && part.speakers.length && before !== mode(part.speakers)) this.flush(ch);
+      const list = this.parts.get(ch) ?? [];
+      list.push(part);
+      this.parts.set(ch, list);
+      clearTimeout(this.timers.get(ch));
+      this.timers.set(ch, setTimeout(() => this.flush(ch), this.fallbackMs).unref?.() ?? null);
+    } else if (msg.type === "UtteranceEnd") {
+      this.flush(msg.channel?.[0] ?? 0);
+    }
+  }
+  flush(ch) {
+    clearTimeout(this.timers.get(ch));
+    this.timers.delete(ch);
+    const list = this.parts.get(ch);
+    if (!list?.length) return;
+    this.parts.delete(ch);
+    const speakers = list.flatMap((p) => p.speakers);
+    const speaker = speakers.length ? mode(speakers) : null;
+    const u = { channel: ch, speaker, text: list.map((p) => p.text).join(" ") };
+    if (list[0].start !== undefined) u.start = list[0].start;
+    if (list.at(-1).end !== undefined) u.end = list.at(-1).end;
+    this.onUtterance(u);
+  }
+}
+
+function dominant(parts) {
+  const s = parts.flatMap((p) => p.speakers);
+  return s.length ? mode(s) : null;
+}
+
+function mode(arr) {
+  const c = new Map();
+  for (const x of arr) c.set(x, (c.get(x) ?? 0) + 1);
+  return [...c.entries()].sort((a, b) => b[1] - a[1])[0][0];
+}
+
+// Открывает поток в Deepgram. Возвращает {send(pcm), close()}.
+export function openDeepgram({ key, onUtterance, onStatus, onActivity, onState }) {
+  const ws = new WebSocket(deepgramUrl(), { headers: { Authorization: `Token ${key}` } });
+  const asm = new UtteranceAssembler(onUtterance);
+  const queue = [];
+  let keepAlive = null;
+  ws.on("open", () => {
+    onStatus?.("deepgram: подключён");
+    onState?.("open");
+    for (const b of queue.splice(0)) ws.send(b);
+    keepAlive = setInterval(() => ws.readyState === 1 && ws.send(JSON.stringify({ type: "KeepAlive" })), 8000);
+  });
+  ws.on("message", (data) => {
+    try {
+      const msg = JSON.parse(data.toString());
+      if (msg.type === "Results" && msg.channel?.alternatives?.[0]?.transcript) onActivity?.(msg.channel_index?.[0] ?? 0);
+      asm.handle(msg);
+    } catch {
+      /* служебное сообщение не в JSON */
+    }
+  });
+  ws.on("unexpected-response", (_req, res) => onStatus?.(`deepgram: ошибка HTTP ${res.statusCode}`));
+  ws.on("error", (e) => onStatus?.(`deepgram: ${e.message}`));
+  ws.on("close", () => {
+    clearInterval(keepAlive);
+    onStatus?.("deepgram: закрыт");
+    onState?.("closed");
+  });
+  return {
+    send(buf) {
+      if (ws.readyState === 1) ws.send(buf);
+      else if (ws.readyState === 0) queue.push(buf);
+    },
+    close() {
+      if (ws.readyState === 1) ws.send(JSON.stringify({ type: "CloseStream" }));
+      setTimeout(() => ws.close(), 1500);
+    },
+  };
+}

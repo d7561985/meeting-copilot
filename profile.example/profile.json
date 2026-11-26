@@ -1,0 +1,16 @@
+{
+  "owner": {
+    "name": "Анна",
+    "name_gen": "Анны",
+    "name_dat": "Анне",
+    "name_acc": "Анну",
+    "gender": "f",
+    "role": "CTO",
+    "company": "Acme"
+  },
+  "participants": "Анна — CTO Acme. Её реплики помечены «Я». Остальные — коллеги и заказчик.",
+  "agent": { "name": "Acme", "dir": "~/projects/acme", "max_auto_per_meeting": 12 },
+  "keyterms": ["Анна", "Пётр", "Ольга", "Acme", "Rocket", "QA", "бэкенд", "фронтенд"],
+  "cards": "cards.json",
+  "replay": { "file": "replay-sample.txt" }
+}

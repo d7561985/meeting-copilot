@@ -1,0 +1,13 @@
+{
+  "name": "meeting-copilot-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node index.js",
+    "replay": "node replay.js",
+    "test": "COPILOT_PROFILE=profile.example node --test"
+  },
+  "dependencies": {
+    "ws": "8.23.0"
+  }
+}
