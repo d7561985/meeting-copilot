@@ -100,6 +100,8 @@ const STATIC = { "/panel": "panel.html", "/panel.js": "panel.js", "/panel.css": 
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css" };
 const http = createServer((req, res) => {
   if (!guard.hostOk(req.headers.host)) return res.writeHead(403).end(); // чужой Host — DNS rebinding
+  // Чужая страница или другое расширение — ни команд, ни стенограммы. Любой метод: GET /transcript тоже.
+  if (!guard.originOk(req.headers.origin)) return res.writeHead(403).end();
   const file = STATIC[req.url];
   if (file) {
     res.writeHead(200, { "Content-Type": TYPES[extname(file)] });
@@ -119,8 +121,6 @@ const http = createServer((req, res) => {
     res.writeHead(200, { "Content-Type": "audio/wav" });
     return res.end(readFileSync(profile.testAudio));
   }
-  // Чужая страница может слать POST на localhost — команды принимаем только от плагина, панели и значка.
-  if (req.method === "POST" && !guard.originOk(req.headers.origin)) return res.writeHead(403).end();
   // Файл контекста встречи из панели: тело — сам файл, имя — в ?name=.
   if (req.url.startsWith("/context/file") && req.method === "POST") {
     const name = new URL(req.url, "http://x").searchParams.get("name") || "file";
