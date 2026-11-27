@@ -1,40 +1,44 @@
-# Meeting copilot — подсказки на звонке в Google Meet
+# Meeting copilot — live answers on Google Meet calls
 
-Свой копилот для звонков. Слушает вкладку звонка и твой микрофон. Когда собеседник задаёт вопрос **тебе**, показывает в боковой панели Chrome готовый ответ: карточку из твоего банка «ответ → почему → факт» или ответ агента — Claude Code, открытого в папке твоего проекта, с его CLAUDE.md, скилами и документами.
+**English** · [Русский](README.ru.md)
 
-Всё работает на твоём Mac: плагин — только уши и экран, ключи и логика — на локальном сервере. Кто ты, где твой проект и какие у тебя карточки — в **профиле** (`profile/`, в git не идёт).
+Your own copilot for calls. It listens to the call tab and your microphone. When someone asks **you** a question, it shows a ready answer in the Chrome side panel: a card from your answer bank («answer → why → fact») or an answer from an agent — Claude Code opened in your project folder, with its CLAUDE.md, skills and documents.
 
-## Как устроено
+Everything runs on your Mac: the extension is only ears and a screen; keys and logic live on a local server. Who you are, where your project is and what your cards say — all of that sits in your **profile** (`profile/`, never committed).
+
+The panel, prompts and the judge speak **Russian** by default; Deepgram recognises Russian and English mixed in one call.
+
+## How it works
 
 ```
-Плагин Chrome (extension/) — только уши и экран, ключей нет
-  клик по иконке на вкладке звонка: звук вкладки = «они», микрофон = «я»
-        ▼ 16 кГц, 2 канала → ws://127.0.0.1:8787/audio
-Локальный сервер (server/)
-  Deepgram Nova-3: стенограмма по каналам, кто из «них» говорит
-        ▼ законченная реплика
-  Судья (Jev от TypeSafe; без ключа — Claude Haiku по подписке): вопрос мне? какая карточка? насколько сложно?
-        ├─ карточка из банка — сразу
-        └─ агент — Claude Code по подписке в папке твоего проекта (agent.dir), только чтение
+Chrome extension (extension/) — ears and screen only, no keys
+  click the icon on the call tab: tab audio = "them", microphone = "me"
+        ▼ 16 kHz, 2 channels → ws://127.0.0.1:8787/audio
+Local server (server/)
+  Deepgram Nova-3: transcript per channel, which of "them" is speaking
+        ▼ finished utterance
+  Judge (Jev by TypeSafe; without a key — Claude Haiku on your subscription): to me? which card? how hard?
+        ├─ card from the bank — instantly
+        └─ agent — Claude Code on your subscription in your project folder (agent.dir), read-only
         ▼ ws://127.0.0.1:8787/ui
-Боковая панель Chrome: текущий вопрос крупно, ответ, уточнения, «раньше на встрече», стенограмма
+Chrome side panel: the current question large, the answer, follow-ups, "earlier in the meeting", transcript
 ```
 
-## Что умеет
+## What it does
 
-- **Вопрос тебе — крупно.** Кто спросил, источник ответа («Банк · А4», «Встреча · M3» или имя агента), ответ одной строкой, основания, факт. Ниже — «Раньше на встрече»: клик возвращает прошлый вопрос наверх.
-- **Уточнения.** Под ответом — поле «Уточнить у …»: продолжает ту же сессию агента (`claude -p --resume`), агент помнит прочитанные файлы.
-- **Явный вопрос агенту.** «↗» у любой реплики стенограммы, включая твои, или поле «Спросить …» внизу — сразу, мимо очереди и лимита.
-- **Режим судьи:** «Вручную» — судья молчит; «Собеседники» — разбирает их реплики; «Все» — и твои, с вопросом «нужна ли тебе справка».
-- **Контекст встречи.** Перетащи презентацию, PDF или документ, вставь путь к папке (или `file:///…`) и пару слов «о чём встреча» → «Подготовить». Агент заранее читает материалы и проект и возвращает тему и до 8 вероятных вопросов с ответами — они становятся карточками встречи M1…M8, а следующие вопросы идут в «прогретую» сессию агента.
-- **Имена говорящих** из субтитров Meet: Deepgram различает голоса номерами, Meet знает имена — сервер сопоставляет их по времени. Субтитры должны быть включены (клавиша `c`); свои («You» / «Вы») не считаются.
-- **Живой статус**: «Слушаю · кто говорит» с волной, пауза (звук не уходит в Deepgram и не оплачивается), «+» — новая встреча. Новая встреча наступает и сама — после 15 минут тишины.
-- **Стенограмма** каждой встречи — `transcripts/ГГГГ-ММ-ДД_ЧЧ-ММ-СС.md`, в панели — «скачать .md».
-- **Служба Mac**: сервер под launchd поднимается при входе и после падения; значок в строке меню — статус, перезапуск, стоп, новая встреча, журнал.
+- **The question to you, large.** Who asked, where the answer comes from («Банк · А4» — bank card, «Встреча · M3» — meeting card, or the agent's name), a one-line answer, reasons, a fact. Below — «Раньше на встрече» (earlier in the meeting): click to bring a past question back up.
+- **Follow-ups.** Under the answer there is a field to ask the agent more: it continues the same agent session (`claude -p --resume`), so the agent remembers the files it has read.
+- **Ask the agent explicitly.** «↗» next to any transcript line, including yours, or the ask field at the bottom — answered right away, outside the queue and the limit.
+- **Judge mode:** «Вручную» (manual) — the judge stays silent; «Собеседники» (others) — judges their lines; «Все» (all) — yours too, asking "do you need a reference right now".
+- **Meeting context.** Drop a deck, PDF or document, paste a folder path (or `file:///…`) and a couple of words on what the meeting is about → «Подготовить» (prepare). The agent reads the materials and the project in advance and returns the topic and up to 8 likely questions with answers. They become meeting cards M1…M8, and later questions go to the already warmed-up agent session.
+- **Speaker names** from Meet captions: Deepgram tells voices apart by number, Meet knows the names — the server matches them by time. Captions must be on (key `c`); your own («You» / «Вы») are skipped.
+- **Live status**: "listening · who is speaking" with a wave, pause (audio stops going to Deepgram and is not billed), «+» — new meeting. A new meeting also starts by itself after 15 minutes of silence.
+- **Transcript** of every meeting — `transcripts/YYYY-MM-DD_HH-MM-SS.md`; «скачать .md» in the panel downloads it.
+- **Mac service**: the server runs under launchd, starts at login and after a crash; a menu-bar icon shows status and offers restart, stop, new meeting, log.
 
-## Профиль
+## Profile
 
-Всё личное — в папке `profile/` в корне проекта (в `.gitignore`). Пока её нет, сервер работает на `profile.example/` — выдуманная Анна, CTO компании Acme. Другая папка: `COPILOT_PROFILE=<путь>`.
+Everything personal lives in `profile/` at the project root (git-ignored). Until it exists, the server runs on `profile.example/` — a made-up Anna, CTO of Acme. A different folder: `COPILOT_PROFILE=<path>`.
 
 ```bash
 cp -r profile.example profile
@@ -42,58 +46,58 @@ cp -r profile.example profile
 
 `profile/profile.json`:
 
-| Поле | Что это |
+| Field | What it is |
 |---|---|
-| `owner.name`, `name_gen`, `name_dat`, `name_acc` | Имя в падежах — промпты судьи русские: «Анна», «Анны», «Анне», «Анну» |
-| `owner.gender` | `m` или `f` — для «он должен / она должна», «его / её» |
-| `owner.role`, `owner.company` | Роль и компания: «CTO», «Acme» |
-| `participants` | Кто на встречах — одна-две фразы для судьи. Необязательно |
-| `agent.name` | Как агент подписан в панели. По умолчанию — компания |
-| `agent.dir` | Папка проекта, в которой отвечает Claude Code: `~/projects/acme` |
-| `agent.max_auto_per_meeting` | Сколько автоматических вопросов агенту за встречу, по умолчанию 12 |
-| `keyterms` | Имена коллег и термины — подсказка распознаванию Deepgram |
-| `cards` | Банк карточек, путь от папки профиля. Необязательно: без него всё идёт агенту |
-| `test_audio` | WAV с вопросами для страницы `/test`. Необязательно |
-| `replay` | `{file, from, to}` — запись встречи текстом для прогона без звука. Необязательно |
-| `extension_id` | ID плагина, если он загружен не из `extension/` этого проекта. Обычно не нужен: сервер вычисляет ID из пути |
+| `owner.name`, `name_gen`, `name_dat`, `name_acc` | Your name in Russian cases — the judge prompts are Russian: «Анна», «Анны», «Анне», «Анну» |
+| `owner.gender` | `m` or `f` — for «он должен / она должна», «его / её» |
+| `owner.role`, `owner.company` | Role and company: «CTO», «Acme» |
+| `participants` | Who is usually in your meetings — a sentence or two for the judge. Optional |
+| `agent.name` | How the agent is labelled in the panel. Defaults to the company |
+| `agent.dir` | Project folder where Claude Code answers: `~/projects/acme` |
+| `agent.max_auto_per_meeting` | Automatic agent questions per meeting, 12 by default |
+| `keyterms` | Colleagues' names and terms — recognition hints for Deepgram |
+| `cards` | Answer bank, path relative to the profile folder. Optional: without it everything goes to the agent |
+| `test_audio` | WAV with questions for the `/test` page. Optional |
+| `replay` | `{file, from, to}` — a meeting transcript as text, for a run without audio. Optional |
+| `extension_id` | Extension ID if it is loaded from somewhere other than this project's `extension/`. Usually not needed: the server derives the ID from the path |
 
-**Банк карточек** — `cards.json`: `{"A1": {"judge": "«вопрос» — короткий ответ для судьи", "full": "Ответ: …\nПочему: …\nФакт: …"}}`. Пример — `profile.example/cards.json`.
+**Answer bank** — `cards.json`: `{"A1": {"judge": "«question» — short answer for the judge", "full": "Ответ: …\nПочему: …\nФакт: …"}}`. Example — `profile.example/cards.json`.
 
-**Агент** — обычный Claude Code в `agent.dir`: чем лучше там CLAUDE.md, скилы и документы, тем точнее ответы. Шаблон вопроса — `server/agent-prompt.md`. Агенту разрешено только читать: Read, Grep, Glob, Skill; правка, Bash и веб запрещены.
+**Agent** — plain Claude Code in `agent.dir`: the better its CLAUDE.md, skills and documents, the better the answers. The question template is `server/agent-prompt.md`. The agent may only read: Read, Grep, Glob, Skill; editing, Bash and web are disallowed.
 
-## Как запустить
+## Getting started
 
-Нужны macOS, Chrome, Node.js 20+, [Claude Code](https://claude.com/claude-code) со входом по подписке, ключи [Deepgram](https://deepgram.com) и [TypeSafe](https://typesafe.ai) (без ключа TypeSafe судьёй будет Claude Haiku — медленнее, около 3 с на решение).
+You need macOS, Chrome, Node.js 20+, [Claude Code](https://claude.com/claude-code) signed in with a subscription, and keys for [Deepgram](https://deepgram.com) and [TypeSafe](https://typesafe.ai) (without a TypeSafe key the judge is Claude Haiku — slower, about 3 s per decision).
 
-1. Ключи — в `.env` в корне (образец — `.env.example`): `DEEPGRAM_API_KEY=…`, `TYPESAFE_API_KEY=…`.
-2. Профиль: `cp -r profile.example profile` и поправить `profile/profile.json`.
-3. Служба и значок, один раз: `bash tray/install.sh` (повторить после смены версии node). Снять: `bash tray/uninstall.sh`. Журнал — `out/server.log`. Без службы: `cd server && npm install && npm start`.
-4. Плагин, один раз: `chrome://extensions` → «Режим разработчика» → «Загрузить распакованное» → папка `extension`.
-5. На вкладке Meet — клик по иконке плагина: открывается панель, начинает слушать. В первый раз плагин попросит доступ к микрофону на своей странице. Второй клик — стоп.
+1. Keys go to `.env` at the root (template — `.env.example`): `DEEPGRAM_API_KEY=…`, `TYPESAFE_API_KEY=…`.
+2. Profile: `cp -r profile.example profile` and edit `profile/profile.json`.
+3. Service and menu-bar icon, once: `bash tray/install.sh` (again after switching node versions). Remove: `bash tray/uninstall.sh`. Log — `out/server.log`. Without the service: `cd server && npm install && npm start`.
+4. Extension, once: `chrome://extensions` → Developer mode → Load unpacked → the `extension` folder.
+5. On the Meet tab, click the extension icon: the panel opens and starts listening. The first time, the extension asks for microphone access on its own page. Click again to stop.
 
-## Проверка без звонка
+## Checking without a call
 
-- **Тесты:** `cd server && npm test` — на выдуманном профиле, ключи не нужны.
-- **Прогон записи текстом:** `node server/index.js --replay` (служба должна быть остановлена) и http://127.0.0.1:8787/panel — сервер прогоняет `replay` из профиля через судью (`REPLAY_FROM`, `REPLAY_TO`, `REPLAY_GAP_MS`).
-- **Звук без плагина:** `node server/stream-file.js <запись.wav>` — WAV 16 кГц моно идёт как канал «они».
-- **Плагин целиком:** http://127.0.0.1:8787/test — вкладка играет `test_audio`, плагин слушает её как звонок. Записать вопросы голосом Mac: `say -v Milena -o q.aiff -f вопросы.txt && afconvert -f WAVE -d LEI16@16000 q.aiff q.wav`.
+- **Tests:** `cd server && npm test` — on the made-up profile, no keys needed.
+- **Replay a transcript as text:** `node server/index.js --replay` (with the service stopped) and http://127.0.0.1:8787/panel — the server runs the profile's `replay` through the judge (`REPLAY_FROM`, `REPLAY_TO`, `REPLAY_GAP_MS`).
+- **Audio without the extension:** `node server/stream-file.js <recording.wav>` — a 16 kHz mono WAV goes in as the "them" channel.
+- **The whole extension:** http://127.0.0.1:8787/test — the tab plays `test_audio`, and the extension listens to it as if it were a call. Record questions with the Mac voice: `say -v Milena -o q.aiff -f questions.txt && afconvert -f WAVE -d LEI16@16000 q.aiff q.wav`.
 
-## Ограничения
+## Limitations
 
-- Имена говорящих — только в Google Meet и только с включёнными субтитрами. Классы в разметке Meet генерируются автоматически: Google их меняет, и чтение имён (`extension/meet-names.js`) придётся чинить. Звук слушается в любой вкладке (Zoom, Teams в браузере), но без имён.
-- Значок и служба — только macOS (launchd, Swift). Сервер и плагин работают где угодно.
-- Интерфейс и промпты — на русском. Deepgram распознаёт русский с английским вперемешку (`language=multi`).
-- Агент отвечает за 20–50 с — это вторая карточка после банковской. С «Подготовить» перед встречей — быстрее: сессия уже прогрета.
-- Субтитры Meet как источник текста не годятся: пока говорит один человек, Meet держит одну запись и всё время её правит — фразы склеиваются, вопрос приходит с опозданием до 30 с. Поэтому текст — Deepgram, а из субтитров берутся только имена.
+- Speaker names work only in Google Meet and only with captions on. Meet's markup uses generated class names: Google changes them, and name reading (`extension/meet-names.js`) will need fixing. Audio is captured from any tab (Zoom, Teams in the browser), but without names.
+- Menu-bar icon and service — macOS only (launchd, Swift). The server and the extension run anywhere.
+- The interface and prompts are in Russian.
+- The agent answers in 20–50 s, so it is the second card after the bank's. With «Подготовить» before the meeting it is faster: the session is already warmed up.
+- Meet captions are no good as the text source: while one person speaks, Meet keeps one entry and keeps rewriting it — phrases merge and a question arrives up to 30 s late. So the text comes from Deepgram, and only names come from the captions.
 
-## Деньги и данные
+## Money and data
 
-- **Deepgram** — твой ключ. Около $1,1 за час звонка: 2 канала × (распознавание + подсказка слов + различение говорящих), цены deepgram.com/pricing на ноябрь 2026. Наружу уходит звук звонка; `mip_opt_out=true` — без дообучения на нём.
-- **Jev (TypeSafe)** — твой ключ. Около $0,10–0,15 за час: платятся только входящие токены. Наружу уходят реплики и банк карточек.
-- **Claude** — только по подписке: `claude -p` без `--bare`, ключ API не используется. Агент — не больше 12 автоматических вопросов за встречу, один за раз, ждёт только самый свежий.
-- **Сервер** слушает только 127.0.0.1. Пускает только свой Host (`127.0.0.1:8787`, `localhost:8787` — защита от DNS rebinding) и только свой плагин и свою панель по Origin: ни открытая страница, ни другое расширение Chrome не прочитают стенограмму и не спросят агента.
-- **Локально и не в git:** `.env`, `profile/`, `transcripts/`, `meetings/` (материалы встреч), `out/`.
+- **Deepgram** — your key. About $1.1 per hour of a call: 2 channels × (recognition + keyterm hints + speaker diarization), deepgram.com/pricing as of November 2026. Call audio leaves your Mac; `mip_opt_out=true` — Deepgram does not train on it.
+- **Jev (TypeSafe)** — your key. About $0.10–0.15 per hour: only input tokens are billed. Utterances and the answer bank leave your Mac.
+- **Claude** — subscription only: `claude -p` without `--bare`, no API key. The agent gets at most 12 automatic questions per meeting, one at a time; only the latest waiting question is kept.
+- **The server** listens on 127.0.0.1 only. It accepts only its own Host (`127.0.0.1:8787`, `localhost:8787` — protection against DNS rebinding) and only its own extension and panel by Origin: neither an open web page nor another Chrome extension can read the transcript or ask the agent.
+- **Local and not in git:** `.env`, `profile/`, `transcripts/`, `meetings/` (meeting materials), `out/`.
 
-## Лицензия
+## License
 
-MIT — см. [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).
