@@ -15,8 +15,8 @@ const clock = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSec
 
 // Как установлен говорящий — для таблицы «Говорящие» в конце стенограммы.
 const HOW = EN
-  ? { mic: "microphone channel — certain", captions: "Meet captions", named: "named by the owner", single: "meeting context: the only other participant", voice: "unknown — Deepgram voice number" }
-  : { mic: "канал микрофона — точно", captions: "по субтитрам Meet", named: "назвал владелец", single: "по контексту встречи: единственный собеседник", voice: "неизвестно — номер голоса Deepgram" };
+  ? { mic: "microphone channel — certain", captions: "Meet captions", named: "named by the owner", single: "meeting context: the only other participant", guess: "by meaning — the model matched the voice to a name", voice: "unknown — Deepgram voice number" }
+  : { mic: "канал микрофона — точно", captions: "по субтитрам Meet", named: "назвал владелец", single: "по контексту встречи: единственный собеседник", guess: "по смыслу — модель сопоставила голос с именем", voice: "неизвестно — номер голоса Deepgram" };
 const HOLD_MS = 2500; // сколько реплика ждёт адресата, прежде чем лечь в файл без него
 
 export class Transcript {
@@ -64,7 +64,7 @@ export class Transcript {
       const q = this.queue.find((x) => x.line?.id === ev.lineId);
       if (q) Object.assign(q, { to: ev.to, ready: true });
     } else if (ev.kind === "rename") {
-      this.rename(ev.from, ev.to);
+      this.rename(ev.from, ev.to, ev.how);
     } else {
       const text = this.format(ev);
       if (text) this.queue.push({ text, ready: true });
@@ -104,7 +104,7 @@ export class Transcript {
   }
 
   // Владелец назвал голос: переписываем подписи в файле, в очереди и в таблице говорящих.
-  rename(from, to) {
+  rename(from, to, how = "named") {
     for (const q of this.queue) {
       if (q.line && from.includes(q.line.who)) q.line.who = to;
       if (q.to && from.includes(q.to)) q.to = to;
@@ -112,8 +112,8 @@ export class Transcript {
     for (const f of from) {
       const s = this.speakers.get(f);
       if (!s) continue;
-      const t = this.speakers.get(to) ?? { how: "named", lines: 0 };
-      this.speakers.set(to, { how: "named", lines: t.lines + s.lines });
+      const t = this.speakers.get(to) ?? { how, lines: 0 };
+      this.speakers.set(to, { how, lines: t.lines + s.lines });
       this.speakers.delete(f);
     }
     if (!this.path || !existsSync(this.path)) return;

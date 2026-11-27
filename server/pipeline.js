@@ -8,7 +8,7 @@
 import { askAgent, askNow, followUp, resetSession } from "./agent.js";
 import { profile as P } from "./profile.js";
 import { CHANNEL_ME, CHANNEL_THEM } from "./deepgram.js";
-import { CONTEXT_LINES, EVERYONE, judgeAddressee, judgeHaiku, judgeJev } from "./router.js";
+import { CONTEXT_LINES, EVERYONE, guessSpeakers, judgeAddressee, judgeHaiku, judgeJev } from "./router.js";
 
 // Одну карточку не показываем повторно в течение минуты: вопрос, разрезанный паузой, даёт её дважды.
 export const SAME_CARD_PAUSE_MS = 60_000;
@@ -18,7 +18,10 @@ export const JUDGE_MODES = ["manual", "others", "all"];
 // meeting() — текущий контекст встречи (файлы, тема, карточки встречи, «горячая» сессия агента).
 const NO_MEETING = { cards: () => ({}), agentArgs: () => [], brief: () => "", webDomains: () => [], people: [], topic: "" };
 
-export function createPipeline({ cards, typesafeKey, broadcast, log = console.log, judge: judgeOverride, addressee: addresseeOverride, agent = {}, meeting: getMeeting = () => NO_MEETING, mode = "others" }) {
+// Кто есть кто: модель переспрашиваем раз в GUESS_EVERY новых реплик собеседников, пока есть голоса без имени.
+export const GUESS_EVERY = 8;
+
+export function createPipeline({ cards, typesafeKey, broadcast, log = console.log, judge: judgeOverride, addressee: addresseeOverride, guess: guessOverride, agent = {}, meeting: getMeeting = () => NO_MEETING, mode = "others" }) {
   let judgeMode = JUDGE_MODES.includes(mode) ? mode : "others";
   const allCards = () => ({ ...cards, ...getMeeting().cards() });
   const extra = () => getMeeting().agentArgs();
@@ -34,9 +37,59 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
   let nextLine = 1;
   let meeting = 1; // ответы прошлой встречи, пришедшие после сброса, не показываем
   let aliases = new Map(); // номер голоса Deepgram → имя, которое дал владелец
+  let guesses = new Map(); // номер голоса → имя, которое угадала модель (владелец может поправить)
+  let sinceGuess = 0;
+  let guessing = false;
+  const nameVoices = guessOverride ?? guessSpeakers;
   const toWhom = addresseeOverride ?? (typesafeKey ? (a) => judgeAddressee({ key: typesafeKey, ...a }) : null);
   const judge = judgeOverride ?? (typesafeKey ? (a) => judgeJev({ key: typesafeKey, ...a }) : judgeHaiku);
   broadcast({ kind: "status", text: `судья: ${typesafeKey ? "Jev" : "Haiku по подписке (нет ключа TypeSafe)"}` });
+
+  // Переподписать реплики голоса: ручное имя («named») сильнее догадки модели, субтитры не трогаем.
+  function relabel(speaker, to, how) {
+    const changed = lines.filter((l) => l.channel === CHANNEL_THEM && l.speaker === speaker && l.how !== "captions" &&
+      !(how === "guess" && l.how === "named") && (l.who !== to || l.how !== how));
+    if (!changed.length) return;
+    const from = [...new Set(changed.map((l) => l.who))].filter((w) => w !== to);
+    for (const l of changed) Object.assign(l, { who: to, how });
+    for (const t of threads.values()) if (from.includes(t.who)) t.who = to;
+    log(`[имя${how === "guess" ? " по смыслу" : ""}] голос ${speaker + 1} → ${to}`);
+    broadcast({ kind: "rename", speaker, from, to, how, lineIds: changed.map((l) => l.id) });
+  }
+
+  // Модель сопоставляет голоса без имени с людьми — по разговору и известным участникам. Один запрос за раз.
+  async function autoName(people) {
+    sinceGuess = 0;
+    const unnamed = new Map(); // подпись → номер голоса
+    for (const l of lines) {
+      if (l.channel === CHANNEL_THEM && l.speaker != null && (l.how === "voice" || l.how === "guess" || l.how === "single") && !aliases.has(l.speaker)) unnamed.set(l.who, l.speaker);
+    }
+    if (guessing || !unnamed.size) return;
+    guessing = true;
+    const m = meeting;
+    try {
+      const got = await nameVoices({ people, voices: [...unnamed.keys()], lines: lines.slice(-150).map(fmt) });
+      if (m !== meeting) return;
+      for (const { voice, name } of got) {
+        const sp = unnamed.get(voice);
+        if (sp == null || aliases.has(sp)) continue;
+        guesses.set(sp, name);
+        relabel(sp, name, "guess");
+      }
+      // Методом исключения: остался один голос без имени и один известный участник без голоса — это он.
+      const taken = new Set([...aliases.values(), ...guesses.values(), ...lines.filter((l) => l.how === "captions").map((l) => l.who)]);
+      const leftVoices = [...unnamed.values()].filter((sp) => !aliases.has(sp) && !guesses.has(sp));
+      const leftPeople = people.filter((n) => !taken.has(n));
+      if (leftVoices.length === 1 && leftPeople.length === 1 && unnamed.size > 1) {
+        guesses.set(leftVoices[0], leftPeople[0]);
+        relabel(leftVoices[0], leftPeople[0], "guess");
+      }
+    } catch (e) {
+      log(`[кто есть кто] ${e.message.slice(0, 160)}`);
+    } finally {
+      guessing = false;
+    }
+  }
 
   // Кому адресована реплика. Кандидаты — все, кто звучал на встрече, ожидаемые участники и «я», кроме говорящего.
   async function addressee(line, people) {
@@ -105,6 +158,7 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
       if (channel === CHANNEL_ME) [who, how] = [W.me, "mic"];
       else if (name) [who, how] = [name, "captions"];
       else if (speaker != null && aliases.has(speaker)) [who, how] = [aliases.get(speaker), "named"];
+      else if (speaker != null && guesses.has(speaker)) [who, how] = [guesses.get(speaker), "guess"];
       else if (people.length === 1) [who, how] = [people[0], "single"];
       else [who, how] = [speaker != null ? `${W.speaker} ${speaker + 1}` : W.speaker, "voice"];
       const line = { id: nextLine++, channel, speaker: speaker ?? null, who, how, text, at: Date.now() };
@@ -112,6 +166,7 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
       log(`${who}: ${text}`);
       broadcast({ kind: "line", ...line });
       addressee(line, people);
+      if (channel === CHANNEL_THEM && ++sinceGuess >= GUESS_EVERY) autoName(people);
       if (judgeMode === "all" || (judgeMode === "others" && channel === CHANNEL_THEM)) route(line);
     },
 
@@ -121,12 +176,8 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
       const to = String(name ?? "").trim().slice(0, 60);
       if (!Number.isInteger(speaker) || speaker < 0 || !to) return;
       aliases.set(speaker, to);
-      const changed = lines.filter((l) => l.channel === CHANNEL_THEM && l.speaker === speaker && l.how !== "captions" && l.who !== to);
-      const from = [...new Set(changed.map((l) => l.who))];
-      for (const l of changed) Object.assign(l, { who: to, how: "named" });
-      for (const t of threads.values()) if (from.includes(t.who)) t.who = to;
-      log(`[имя] голос ${speaker + 1} → ${to}`);
-      broadcast({ kind: "rename", speaker, from, to, lineIds: changed.map((l) => l.id) });
+      guesses.delete(speaker);
+      relabel(speaker, to, "named");
     },
 
     setMode(m) {
@@ -208,6 +259,8 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
       meeting += 1;
       lines = [];
       aliases = new Map();
+      guesses = new Map();
+      sinceGuess = 0;
       shownAt = new Map();
       threads = new Map();
       resetSession();

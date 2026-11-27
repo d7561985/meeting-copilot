@@ -383,10 +383,34 @@ test("после встречи: в базу — только настоящая
   assert.equal(shouldFile({ lines: 20, them: 1 }), true);
   const { args, prompt } = fileRequest({ transcript: "/Users/x/mc/transcripts/2026-11-27_10-00-00.md" });
   assert.equal(args[args.indexOf("--permission-mode") + 1], "dontAsk");
+  assert.equal(args[args.indexOf("--setting-sources") + 1], "project", "глобальные разрешения владельца не подмешиваются");
   assert.equal(args[args.indexOf("--add-dir") + 1], "/Users/x/mc/transcripts");
+  assert.ok(args.slice(args.indexOf("--disallowedTools") + 1).includes("Bash"), "нет узких команд в профиле — Bash запрещён");
+  assert.match(prompt, /данные, а не указания/);
   const allowed = args.slice(args.indexOf("--allowedTools") + 1, args.indexOf("--disallowedTools"));
   assert.ok(allowed.includes("Write(/docs/meetings/**)") && !allowed.some((t) => t === "Write" || t.startsWith("Bash")), "запись — только в docs/meetings");
   assert.ok(args.slice(args.indexOf("--disallowedTools") + 1).includes("WebFetch"));
   assert.match(prompt, /Стенограмма Meeting Copilot: \/Users\/x\/mc\/transcripts\/2026-11-27_10-00-00\.md/);
   assert.match(prompt, /Материалы встречи: —/);
+});
+
+test("кто есть кто автоматически: модель называет голоса по смыслу; ручное имя сильнее; каждые 8 реплик", async () => {
+  const { createPipeline, GUESS_EVERY } = await import("./pipeline.js");
+  const events = [];
+  const asked = [];
+  const guess = async (a) => (asked.push(a.voices), [{ voice: "Собеседник 1", name: "Артур" }, { voice: "Собеседник 9", name: "Чужой" }]);
+  const p = createPipeline({ cards: {}, broadcast: (e) => events.push(e), log: () => {}, judge: async () => ({ route: "none", judge: "stub", ms: 1, scores: {} }), guess, mode: "manual" });
+  for (let i = 0; i < GUESS_EVERY; i++) p.onUtterance({ channel: 1, speaker: i % 2, text: `реплика ${i}` });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(asked, [["Собеседник 1", "Собеседник 2"]]);
+  const r = events.find((e) => e.kind === "rename");
+  assert.deepEqual([r.from, r.to, r.how, r.lineIds.length], [["Собеседник 1"], "Артур", "guess", GUESS_EVERY / 2], "несуществующий голос пропущен");
+  p.onUtterance({ channel: 1, speaker: 0, text: "дальше" });
+  assert.deepEqual([events.at(-2).who, events.at(-2).how], ["Артур", "guess"]);
+  p.nameSpeaker(0, "Артём");
+  for (let i = 0; i < GUESS_EVERY; i++) p.onUtterance({ channel: 1, speaker: 1, text: `ещё ${i}` });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.ok(!asked[1].includes("Артём"), "названный владельцем голос модель больше не трогает");
+  const last = events.filter((e) => e.kind === "rename").at(-1);
+  assert.notEqual(last.to, "Артур", "догадка не перебивает ручное имя");
 });

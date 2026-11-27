@@ -159,6 +159,7 @@ textarea { width: 100%; margin-top: 8px; resize: vertical; }
 .hist .meta { font-size: 12px; color: var(--mute); margin-top: 2px; }
 .people-line { font-size: 12px; color: var(--mute); margin: 4px 0 0; }
 .lines .to { color: var(--mute); font-size: 12px; margin-right: 6px; white-space: nowrap; }
+.lines .who.guess { font-style: italic; }
 .lines .who.nameable { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 .lines .who.nameable:hover, .lines .who.nameable:focus-visible { color: var(--acc); outline: none; }
 .lines input.rename { width: 9em; font-size: 12px; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--acc); background: var(--card); margin-right: 6px; }

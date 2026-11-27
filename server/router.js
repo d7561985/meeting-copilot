@@ -127,6 +127,38 @@ export async function extractPeople(notes) {
   return [...new Set(people.map((x) => String(x).trim()).filter((x) => x && x.length <= 60))];
 }
 
+// Кто есть кто: голоса Deepgram без имени («Собеседник 2») → имена по смыслу разговора — кто к кому обращается
+// по имени, кто о чём говорит, участники из Meet и заметок. Haiku по подписке; код проверяет, что голос и имя настоящие.
+export async function guessSpeakers({ people, voices, lines }) {
+  const schema = JSON.stringify({
+    type: "object",
+    properties: { voices: { type: "array", items: { type: "object", properties: { voice: { type: "string" }, name: { type: "string" } }, required: ["voice", "name"] } } },
+    required: ["voices"],
+  });
+  const system = EN
+    ? `You identify speakers in a live call transcript. "Me" is ${P.name}. Unnamed voices: ${voices.join(", ")}. ` +
+      `Known participants: ${people.length ? people.join(", ") : "not given"}. For each unnamed voice give the participant's name when the conversation ` +
+      `makes it clear enough (people address each other by name, introduce themselves, refer to their role); prefer names from the known participants. ` +
+      (people.length
+        ? `The participants are known, so give your best guess for every voice even if you are not fully sure — mistakes are fine, the owner corrects them with a click. Leave a voice out only if there are no clues at all. `
+        : `Unsure — leave the voice out. `) +
+      `Never give ${P.name}'s name to a voice.`
+    : `Ты определяешь говорящих в стенограмме живого созвона. «Я» — это ${P.name}. Голоса без имени: ${voices.join(", ")}. ` +
+      `Известные участники: ${people.length ? people.join(", ") : "не даны"}. Для каждого голоса без имени назови участника, если по разговору это ` +
+      `достаточно ясно (обращаются по имени, представляются, говорят о своей роли); имена бери из известных участников. ` +
+      (people.length
+        ? `Участники известны — дай лучшую догадку для каждого голоса, даже если не до конца уверен: ошибки допустимы, владелец поправит кликом. Голос не включай, только если подсказок нет совсем. `
+        : `Не уверен — голос не включай. `) +
+      `Имя ${P.name} голосу не давай.`;
+  const out = await run("claude", ["-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+    "--disable-slash-commands", "--no-session-persistence", "--system-prompt", system, "--output-format", "json", "--json-schema", schema],
+  lines.join("\n").slice(-15000));
+  const got = JSON.parse(out).structured_output?.voices ?? [];
+  return got
+    .map((v) => ({ voice: String(v.voice ?? "").trim(), name: String(v.name ?? "").trim() }))
+    .filter((v) => voices.includes(v.voice) && v.name && v.name.length <= 60 && v.name !== P.name);
+}
+
 // Название встречи по стенограмме — когда в Meet его нет (только код). Haiku по подписке, 3–7 слов.
 export async function makeTitle(text) {
   const schema = JSON.stringify({ type: "object", properties: { title: { type: "string", maxLength: 80 } }, required: ["title"] });

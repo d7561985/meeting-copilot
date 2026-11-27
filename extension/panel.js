@@ -310,8 +310,10 @@ function onRename(ev) {
     if (!li) continue;
     const w = li.querySelector(".who");
     w.textContent = `${ev.to}:`;
-    w.classList.remove("nameable");
-    w.removeAttribute("title");
+    // Догадка модели остаётся кликабельной — поправить; имя от владельца — окончательное.
+    w.classList.toggle("guess", ev.how === "guess");
+    if (ev.how === "guess") w.title = tr("guess.title");
+    else (w.classList.remove("nameable"), w.removeAttribute("title"));
   }
   for (const li of document.querySelectorAll("#log li .to")) if (ev.from.some((f) => li.textContent === `→ ${whoLabel(f)}`)) li.textContent = `→ ${ev.to}`;
   for (const t of state.threads.values()) if (ev.from.includes(t.who)) t.who = ev.to;
@@ -355,7 +357,8 @@ function addLine(who, text, cls, lineId, ev = null) {
   else {
     const whoSpan = el("span", "who", `${who}:`);
     li.append(whoSpan, el("span", "txt", text));
-    if (ev && ev.channel !== 0 && ev.speaker != null && (ev.how === "voice" || ev.how === "single")) makeNameable(whoSpan, ev.speaker);
+    if (ev && ev.channel !== 0 && ev.speaker != null && ["voice", "single", "guess"].includes(ev.how)) makeNameable(whoSpan, ev.speaker);
+    if (ev?.how === "guess") (whoSpan.classList.add("guess"), (whoSpan.title = tr("guess.title")));
     if (lineId) {
       // Любую реплику — и свою тоже — можно отправить агенту.
       const b = el("button", "to-agent", "↗");
