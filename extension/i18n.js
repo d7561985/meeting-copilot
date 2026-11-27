@@ -40,7 +40,9 @@ const DICT = {
     "agent.failed": "{0} не ответил: {1}", "agent.searching": "{0} ищет ответ…", "agent.busy": "ищет…", "thinking": "думает…",
     "error": "Ошибка: ", "followup.ph": "Уточнить у {0}…", "followup.aria": "Уточнить по этому вопросу",
     "line.toAgent": "Спросить агента {0} об этой реплике", "line.toAgent.aria": "Спросить агента об этой реплике",
-    "me": "Я", "meManual": "Я (вручную)", "speaker": "Собеседник", "speakerN": "Собеседник {0}",
+    "me": "Я", "meManual": "Я (вручную)", "speaker": "Собеседник", "speakerN": "Собеседник {0}", "everyone": "всем",
+    "rename.title": "Кто это? Нажми и впиши имя — подпишутся и прошлые реплики этого голоса", "rename.ph": "Кто это?",
+    "people": "Участники по заметкам: {0}", "people.one": "Участник по заметкам: {0} — его именем подписываю чужие реплики",
     "captions": "Имена: включи субтитры в Meet (клавиша c) — их видишь только ты",
     "reset.button": "Новая встреча · кнопка", "reset.panel": "Новая встреча · кнопка в панели",
     "reset.silence": "Новая встреча · звук после паузы больше 15 минут", "reset.replay": "Новая встреча · прогон записи",
@@ -89,7 +91,9 @@ const DICT = {
     "agent.failed": "{0} did not answer: {1}", "agent.searching": "{0} is looking for an answer…", "agent.busy": "searching…", "thinking": "thinking…",
     "error": "Error: ", "followup.ph": "Ask {0} more…", "followup.aria": "Follow up on this question",
     "line.toAgent": "Ask the agent {0} about this line", "line.toAgent.aria": "Ask the agent about this line",
-    "me": "Me", "meManual": "Me (manual)", "speaker": "Speaker", "speakerN": "Speaker {0}",
+    "me": "Me", "meManual": "Me (manual)", "speaker": "Speaker", "speakerN": "Speaker {0}", "everyone": "everyone",
+    "rename.title": "Who is this? Click and type a name — earlier lines of this voice get it too", "rename.ph": "Who is this?",
+    "people": "Participants from notes: {0}", "people.one": "Participant from notes: {0} — other people's lines get this name",
     "captions": "Names: turn on captions in Meet (key c) — only you see them",
     "reset.button": "New meeting · button", "reset.panel": "New meeting · panel button",
     "reset.silence": "New meeting · audio after more than 15 minutes of silence", "reset.replay": "New meeting · transcript replay",
@@ -152,5 +156,6 @@ function whoLabel(who) {
   if (/^(Я \(вручную\)|Me \(manual\))$/.test(who)) return tr("meManual");
   if ((m = who.match(/^(?:Собеседник|Speaker) (\d+)$/))) return tr("speakerN", m[1]);
   if (/^(Собеседник|Speaker)$/.test(who)) return tr("speaker");
+  if (/^(всем|everyone)$/.test(who)) return tr("everyone");
   return who;
 }

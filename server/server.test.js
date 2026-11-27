@@ -312,3 +312,66 @@ test("права агента: только явно разрешённое; п�
   m.add("https://deepgram.com/pricing"); m.add("https://www.deepgram.com/a"); m.add("https://deepgram.com/b");
   assert.deepEqual(m.webDomains(), ["deepgram.com", "www.deepgram.com"]);
 });
+
+test("кто говорит: один ожидаемый участник подписывает чужие реплики; субтитры сильнее; «я» — микрофон", async () => {
+  const { createPipeline } = await import("./pipeline.js");
+  const events = [];
+  const meeting = { cards: () => ({}), agentArgs: () => [], people: ["Валера"], topic: "" };
+  const p = createPipeline({ cards: {}, broadcast: (e) => events.push(e), log: () => {}, judge: async () => ({ route: "none", judge: "stub", ms: 1, scores: {} }), meeting: () => meeting, mode: "manual" });
+  p.onUtterance({ channel: 1, speaker: 0, text: "Привет" });
+  p.onUtterance({ channel: 1, speaker: 1, text: "Это я, Пётр", name: "Пётр Иванов" });
+  p.onUtterance({ channel: 0, speaker: null, text: "Здравствуйте" });
+  assert.deepEqual(events.filter((e) => e.kind === "line").map((e) => [e.who, e.how]), [["Валера", "single"], ["Пётр Иванов", "captions"], ["Я", "mic"]]);
+});
+
+test("имя голосу: «Собеседник 2» → Валера — и прошлые реплики, и следующие; подписанные субтитрами не трогаем", async () => {
+  const { createPipeline } = await import("./pipeline.js");
+  const events = [];
+  const p = createPipeline({ cards: {}, broadcast: (e) => events.push(e), log: () => {}, judge: async () => ({ route: "none", judge: "stub", ms: 1, scores: {} }), mode: "manual" });
+  p.onUtterance({ channel: 1, speaker: 1, text: "Раз" });
+  p.onUtterance({ channel: 1, speaker: 1, text: "Два", name: "Ольга" });
+  p.onUtterance({ channel: 1, speaker: 0, text: "Три" });
+  p.nameSpeaker(1, "Валера");
+  const rename = events.find((e) => e.kind === "rename");
+  assert.deepEqual([rename.from, rename.to, rename.lineIds], [["Собеседник 2"], "Валера", [1]]);
+  p.onUtterance({ channel: 1, speaker: 1, text: "Четыре" });
+  assert.deepEqual(events.filter((e) => e.kind === "line").map((e) => e.who), ["Собеседник 2", "Ольга", "Собеседник 1", "Валера"]);
+  p.nameSpeaker(1, "   ");
+  assert.equal(events.filter((e) => e.kind === "rename").length, 1, "пустое имя не применяем");
+});
+
+test("кому: один собеседник — без вызова судьи; несколько — Jev выбирает из участников, «я» и «всем»", async () => {
+  const { createPipeline } = await import("./pipeline.js");
+  const { buildAddresseeRequest } = await import("./router.js");
+  const events = [];
+  const calls = [];
+  const addressee = async (a) => (calls.push(a.candidates), { to: "Ольга", p: 0.9 });
+  const p = createPipeline({ cards: {}, broadcast: (e) => events.push(e), log: () => {}, judge: async () => ({ route: "none", judge: "stub", ms: 1, scores: {} }), addressee, mode: "manual" });
+  p.onUtterance({ channel: 1, speaker: 0, text: "Привет", name: "Пётр" });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(calls, [], "кроме меня никого — адресат ясен без судьи");
+  assert.deepEqual(events.find((e) => e.kind === "addressee"), { kind: "addressee", lineId: 1, to: "Я", all: false, by: "single" });
+  p.onUtterance({ channel: 1, speaker: 1, text: "Ольга, а ты что думаешь?", name: "Анна" });
+  p.onUtterance({ channel: 1, speaker: 2, text: "Согласна", name: "Ольга" });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(calls[0], ["Я", "Пётр"], "говорящий в кандидаты не входит");
+  const req = buildAddresseeRequest({ context: [], last: "Анна: Ольга?", candidates: ["Я", "Ольга"] });
+  assert.deepEqual(Object.keys(req.questions.to.criteria), ["Я", "Ольга", "всем"]);
+});
+
+test("стенограмма: реплика ждёт адресата, карточка — после неё; имя голосу переписывает файл; в конце — «Говорящие»", async () => {
+  const { Transcript } = await import("./transcript.js");
+  const { mkdtempSync, readFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const tr = new Transcript(mkdtempSync(`${tmpdir()}/tr-`));
+  const path = tr.start("Встреча");
+  tr.record({ kind: "line", id: 1, who: "Собеседник 2", how: "voice", text: "Когда релиз?", at: 0 });
+  tr.record({ kind: "card", cardId: "A1", card: { full: "Ответ: 15 марта" }, decision: { scores: { toMe: 0.9 }, judge: "jev", ms: 200 } });
+  assert.doesNotMatch(readFileSync(path, "utf-8"), /релиз/, "реплика ещё ждёт адресата");
+  tr.record({ kind: "addressee", lineId: 1, to: "Я" });
+  tr.record({ kind: "rename", from: ["Собеседник 2"], to: "Валера" });
+  tr.finish();
+  const body = readFileSync(path, "utf-8");
+  assert.match(body, /\*\*Валера → Я:\*\* Когда релиз\?\n\n> → вопрос тебе/);
+  assert.match(body, /## Говорящие[\s\S]*\| Валера \| 1 \| назвал владелец \|/);
+});

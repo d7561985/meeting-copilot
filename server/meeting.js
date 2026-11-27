@@ -40,6 +40,7 @@ export class MeetingContext {
     this.paths = []; // абсолютные пути к папкам и файлам на Mac
     this.links = []; // http(s)-ссылки — агент открывает их сам (WebFetch)
     this.notes = []; // просто текст: что знаешь о встрече
+    this.people = []; // кто будет на встрече — модель достаёт из заметок; один человек — им подписываем чужие реплики
     this.unreadable = [];
     this.state = "empty"; // empty | added | warming | ready | error
     this.topic = "";
@@ -160,6 +161,7 @@ export class MeetingContext {
       paths: this.paths,
       links: this.links,
       notes: this.notes,
+      people: this.people,
       unreadable: this.unreadable,
       topic: this.topic,
       questions: this.questions,

@@ -1,6 +1,6 @@
 // Стенограмма сессии в Markdown: transcripts/ГГГГ-ММ-ДД_ЧЧ-ММ.md, дописывается по ходу звонка.
 // Файлы только локально (в .gitignore): в них голоса звонка и внутренние числа компании.
-import { appendFileSync, mkdirSync, readFileSync, existsSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { profile as P } from "./profile.js";
 
@@ -13,39 +13,115 @@ const T = EN
 const pad = (n) => String(n).padStart(2, "0");
 const clock = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 
+// Как установлен говорящий — для таблицы «Говорящие» в конце стенограммы.
+const HOW = EN
+  ? { mic: "microphone channel — certain", captions: "Meet captions", named: "named by the owner", single: "meeting context: the only other participant", voice: "unknown — Deepgram voice number" }
+  : { mic: "канал микрофона — точно", captions: "по субтитрам Meet", named: "назвал владелец", single: "по контексту встречи: единственный собеседник", voice: "неизвестно — номер голоса Deepgram" };
+const HOLD_MS = 2500; // сколько реплика ждёт адресата, прежде чем лечь в файл без него
+
 export class Transcript {
   constructor(dir) {
     this.dir = dir;
     this.path = null;
+    this.queue = []; // по порядку: {text} — готово, {line} — ждёт адресата
+    this.speakers = new Map(); // кто → {how, lines}
+    this.timer = null;
   }
 
   start(title) {
+    this.finish();
     mkdirSync(this.dir, { recursive: true });
     const d = new Date();
     const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
     this.path = join(this.dir, `${stamp}.md`);
+    this.speakers = new Map();
     this.write(`# ${title} — ${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${clock(d)}\n\n`);
+    return this.path;
+  }
+
+  // Конец встречи: дописать очередь и таблицу «Говорящие». Повторный вызов ничего не дублирует.
+  finish() {
+    if (!this.path) return null;
+    this.flush(true);
+    if (this.speakers.size) {
+      const rows = [...this.speakers].map(([who, s]) => `| ${who} | ${s.lines} | ${HOW[s.how] ?? s.how} |`);
+      this.write(`\n## ${EN ? "Speakers" : "Говорящие"}\n\n| ${EN ? "who | lines | how established" : "кто | реплик | как установлено"} |\n|---|---|---|\n${rows.join("\n")}\n`);
+      this.speakers = new Map();
+    }
     return this.path;
   }
 
   // Принимает те же события, что идут в панель.
   record(ev) {
     if (!this.path) return;
+    if (ev.kind === "line") {
+      const s = this.speakers.get(ev.who) ?? { how: ev.how ?? "voice", lines: 0 };
+      s.lines += 1;
+      this.speakers.set(ev.who, s);
+      this.queue.push({ line: { ...ev }, t0: Date.now() });
+    } else if (ev.kind === "addressee") {
+      const q = this.queue.find((x) => x.line?.id === ev.lineId);
+      if (q) Object.assign(q, { to: ev.to, ready: true });
+    } else if (ev.kind === "rename") {
+      this.rename(ev.from, ev.to);
+    } else {
+      const text = this.format(ev);
+      if (text) this.queue.push({ text, ready: true });
+    }
+    this.flush();
+  }
+
+  format(ev) {
     const t = clock(new Date(ev.at ?? Date.now()));
-    if (ev.kind === "line") this.write(`[${t}] **${ev.who}:** ${ev.text}\n\n`);
+    const quote = (s) => s.split("\n").map((l) => `> ${l}`).join("\n");
     if (ev.kind === "card") {
       const d = ev.decision;
-      this.write(`> ${T.toMe} (${d.scores.toMe.toFixed(2)}, ${d.judge} ${d.ms} ${T.ms}) · ${ev.cardId ? `${T.card} ${ev.cardId}` : T.noCard}\n\n`);
-      if (ev.card) this.write(ev.card.full.split("\n").map((l) => `> ${l}`).join("\n") + "\n\n");
+      return `> ${T.toMe} (${d.scores.toMe.toFixed(2)}, ${d.judge} ${d.ms} ${T.ms}) · ${ev.cardId ? `${T.card} ${ev.cardId}` : T.noCard}\n\n` +
+        (ev.card ? `${quote(ev.card.full)}\n\n` : "");
     }
-    if (ev.kind === "agent" && ev.state === "done") {
-      this.write(`> **${AGENT}** (${ev.model}, ${Math.round(ev.ms / 1000)} ${T.s}) ${T.on} «${ev.question}»:\n${ev.text.split("\n").map((l) => `> ${l}`).join("\n")}\n\n`);
+    if (ev.kind === "agent" && ev.state === "done") return `> **${AGENT}** (${ev.model}, ${Math.round(ev.ms / 1000)} ${T.s}) ${T.on} «${ev.question}»:\n${quote(ev.text)}\n\n`;
+    if (ev.kind === "agent" && (ev.state === "skipped" || ev.state === "error")) return `> ${AGENT}: ${ev.text}\n\n`;
+    if (ev.kind === "followup" && ev.role === "me") return `> [${t}] **${T.ask} ${AGENT}:** ${ev.text}\n\n`;
+    if (ev.kind === "followup" && ev.role === "agent" && ev.state === "done") return `> **${AGENT}** (${Math.round(ev.ms / 1000)} ${T.s}):\n${quote(ev.text)}\n\n`;
+    return null;
+  }
+
+  // Пишем по порядку: реплика ждёт адресата до HOLD_MS, всё после неё — ждёт её.
+  flush(force = false) {
+    clearTimeout(this.timer);
+    while (this.queue.length) {
+      const q = this.queue[0];
+      if (q.line && !q.ready && !force && Date.now() - q.t0 < HOLD_MS) break;
+      this.queue.shift();
+      if (q.text) this.write(q.text);
+      else {
+        const l = q.line;
+        this.write(`[${clock(new Date(l.at ?? Date.now()))}] **${l.who}${q.to ? ` → ${q.to}` : ""}:** ${l.text}\n\n`);
+      }
     }
-    if (ev.kind === "agent" && (ev.state === "skipped" || ev.state === "error")) this.write(`> ${AGENT}: ${ev.text}\n\n`);
-    if (ev.kind === "followup" && ev.role === "me") this.write(`> [${t}] **${T.ask} ${AGENT}:** ${ev.text}\n\n`);
-    if (ev.kind === "followup" && ev.role === "agent" && ev.state === "done") {
-      this.write(`> **${AGENT}** (${Math.round(ev.ms / 1000)} ${T.s}):\n${ev.text.split("\n").map((l) => `> ${l}`).join("\n")}\n\n`);
+    if (this.queue.length) this.timer = setTimeout(() => this.flush(), 300);
+  }
+
+  // Владелец назвал голос: переписываем подписи в файле, в очереди и в таблице говорящих.
+  rename(from, to) {
+    for (const q of this.queue) {
+      if (q.line && from.includes(q.line.who)) q.line.who = to;
+      if (q.to && from.includes(q.to)) q.to = to;
     }
+    for (const f of from) {
+      const s = this.speakers.get(f);
+      if (!s) continue;
+      const t = this.speakers.get(to) ?? { how: "named", lines: 0 };
+      this.speakers.set(to, { how: "named", lines: t.lines + s.lines });
+      this.speakers.delete(f);
+    }
+    if (!this.path || !existsSync(this.path)) return;
+    let body = readFileSync(this.path, "utf-8");
+    for (const f of from) {
+      const esc = f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      body = body.replace(new RegExp(`\\*\\*${esc}(:| → )`, "g"), `**${to}$1`).replace(new RegExp(` → ${esc}:\\*\\*`, "g"), ` → ${to}:**`);
+    }
+    writeFileSync(this.path, body, "utf-8");
   }
 
   write(s) {
@@ -53,6 +129,7 @@ export class Transcript {
   }
 
   read() {
+    this.flush(true);
     return this.path && existsSync(this.path) ? readFileSync(this.path) : null;
   }
 }

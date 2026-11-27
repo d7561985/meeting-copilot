@@ -2,10 +2,13 @@
 // Кого судить, решает режим: manual — никого (только «↗» и «Спросить»), others — собеседников, all — всех, включая владельца.
 // Каждый вопрос тебе — ветка: вопрос, карточка, ответ агента и твои уточнения в той же сессии агента.
 // «Новая встреча» обнуляет контекст, ветки и повторы карточек.
+// Кто говорит: «я» — канал микрофона; собеседник — имя из субтитров Meet, иначе имя, которое владелец дал
+// голосу Deepgram («Собеседник 2» → «Валера»), иначе единственный ожидаемый участник встречи, иначе номер голоса.
+// Кому: адресат каждой реплики — Jev выбирает из участников и «всем»; собеседник один — без вызова.
 import { askAgent, askNow, followUp, resetSession } from "./agent.js";
 import { profile as P } from "./profile.js";
 import { CHANNEL_ME, CHANNEL_THEM } from "./deepgram.js";
-import { CONTEXT_LINES, judgeHaiku, judgeJev } from "./router.js";
+import { CONTEXT_LINES, EVERYONE, judgeAddressee, judgeHaiku, judgeJev } from "./router.js";
 
 // Одну карточку не показываем повторно в течение минуты: вопрос, разрезанный паузой, даёт её дважды.
 export const SAME_CARD_PAUSE_MS = 60_000;
@@ -13,9 +16,9 @@ export const SAME_CARD_PAUSE_MS = 60_000;
 export const JUDGE_MODES = ["manual", "others", "all"];
 
 // meeting() — текущий контекст встречи (файлы, тема, карточки встречи, «горячая» сессия агента).
-const NO_MEETING = { cards: () => ({}), agentArgs: () => [], brief: () => "", webDomains: () => [], topic: "" };
+const NO_MEETING = { cards: () => ({}), agentArgs: () => [], brief: () => "", webDomains: () => [], people: [], topic: "" };
 
-export function createPipeline({ cards, typesafeKey, broadcast, log = console.log, judge: judgeOverride, agent = {}, meeting: getMeeting = () => NO_MEETING, mode = "others" }) {
+export function createPipeline({ cards, typesafeKey, broadcast, log = console.log, judge: judgeOverride, addressee: addresseeOverride, agent = {}, meeting: getMeeting = () => NO_MEETING, mode = "others" }) {
   let judgeMode = JUDGE_MODES.includes(mode) ? mode : "others";
   const allCards = () => ({ ...cards, ...getMeeting().cards() });
   const extra = () => getMeeting().agentArgs();
@@ -30,8 +33,33 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
   let nextThread = 1;
   let nextLine = 1;
   let meeting = 1; // ответы прошлой встречи, пришедшие после сброса, не показываем
+  let aliases = new Map(); // номер голоса Deepgram → имя, которое дал владелец
+  const toWhom = addresseeOverride ?? (typesafeKey ? (a) => judgeAddressee({ key: typesafeKey, ...a }) : null);
   const judge = judgeOverride ?? (typesafeKey ? (a) => judgeJev({ key: typesafeKey, ...a }) : judgeHaiku);
   broadcast({ kind: "status", text: `судья: ${typesafeKey ? "Jev" : "Haiku по подписке (нет ключа TypeSafe)"}` });
+
+  // Кому адресована реплика. Кандидаты — все, кто звучал на встрече, ожидаемые участники и «я», кроме говорящего.
+  async function addressee(line, people) {
+    const seen = lines.slice(-200).map((l) => l.who);
+    const candidates = [...new Set([W.me, ...people, ...seen])].filter((w) => w !== line.who);
+    let to = null;
+    let by = "single";
+    if (candidates.length === 1) to = candidates[0];
+    else if (toWhom && candidates.length > 1) {
+      const m = meeting;
+      try {
+        const r = await toWhom({ context: lines.slice(-CONTEXT_LINES - 1, -1).map(fmt), last: fmt(line), candidates });
+        if (m !== meeting) return;
+        to = r.to;
+        by = "jev";
+      } catch (e) {
+        log(`[кому] ${e.message}`);
+      }
+    }
+    if (!to) return broadcast({ kind: "addressee", lineId: line.id, to: null });
+    line.to = to;
+    broadcast({ kind: "addressee", lineId: line.id, to, all: to === EVERYONE, by });
+  }
 
   async function route(line) {
     const m = meeting;
@@ -70,13 +98,35 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
 
   return {
     // name — имя из субтитров Meet, если сервер его сопоставил; иначе номер голоса Deepgram.
+    // how — как установлен говорящий: mic | captions | named (владелец назвал) | single (один ожидаемый) | voice.
     onUtterance({ channel, speaker, text, name }) {
-      const who = channel === CHANNEL_ME ? W.me : name || (speaker != null ? `${W.speaker} ${speaker + 1}` : W.speaker);
-      const line = { id: nextLine++, channel, who, text, at: Date.now() };
+      const people = getMeeting().people ?? [];
+      let who, how;
+      if (channel === CHANNEL_ME) [who, how] = [W.me, "mic"];
+      else if (name) [who, how] = [name, "captions"];
+      else if (speaker != null && aliases.has(speaker)) [who, how] = [aliases.get(speaker), "named"];
+      else if (people.length === 1) [who, how] = [people[0], "single"];
+      else [who, how] = [speaker != null ? `${W.speaker} ${speaker + 1}` : W.speaker, "voice"];
+      const line = { id: nextLine++, channel, speaker: speaker ?? null, who, how, text, at: Date.now() };
       lines.push(line);
       log(`${who}: ${text}`);
       broadcast({ kind: "line", ...line });
+      addressee(line, people);
       if (judgeMode === "all" || (judgeMode === "others" && channel === CHANNEL_THEM)) route(line);
+    },
+
+    // Владелец назвал голос: «Собеседник 2» — это Валера. Прошлые реплики этого голоса тоже переподписываем
+    // (кроме подписанных по субтитрам), стенограмма и панель получают rename.
+    nameSpeaker(speaker, name) {
+      const to = String(name ?? "").trim().slice(0, 60);
+      if (!Number.isInteger(speaker) || speaker < 0 || !to) return;
+      aliases.set(speaker, to);
+      const changed = lines.filter((l) => l.channel === CHANNEL_THEM && l.speaker === speaker && l.how !== "captions" && l.who !== to);
+      const from = [...new Set(changed.map((l) => l.who))];
+      for (const l of changed) Object.assign(l, { who: to, how: "named" });
+      for (const t of threads.values()) if (from.includes(t.who)) t.who = to;
+      log(`[имя] голос ${speaker + 1} → ${to}`);
+      broadcast({ kind: "rename", speaker, from, to, lineIds: changed.map((l) => l.id) });
     },
 
     setMode(m) {
@@ -157,6 +207,7 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
     newMeeting() {
       meeting += 1;
       lines = [];
+      aliases = new Map();
       shownAt = new Map();
       threads = new Map();
       resetSession();

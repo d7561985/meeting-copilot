@@ -54,6 +54,8 @@ function render(ev) {
     case "card": return onCard(ev);
     case "agent": return onAgent(ev);
     case "followup": return onFollowup(ev);
+    case "addressee": return onAddressee(ev);
+    case "rename": return onRename(ev);
   }
 }
 
@@ -279,14 +281,70 @@ function resetView() {
 // ---------- Стенограмма ----------
 function onLine(ev) {
   if (ev.channel !== 0) state.lastThem = { who: whoLabel(ev.who), at: Date.now() };
-  addLine(whoLabel(ev.who), ev.text, ev.channel === 0 ? "me" : "", ev.id);
+  addLine(whoLabel(ev.who), ev.text, ev.channel === 0 ? "me" : "", ev.id, ev);
 }
 
-function addLine(who, text, cls, lineId) {
+// Кому адресована реплика — «→ имя» после говорящего.
+function onAddressee(ev) {
+  const li = document.querySelector(`#log li[data-line="${ev.lineId}"]`);
+  if (!li || !ev.to) return;
+  li.querySelector(".to")?.remove();
+  li.querySelector(".who").after(el("span", "to", `→ ${whoLabel(ev.to)}`));
+}
+
+// Владелец назвал голос — переподписываем реплики и ветки.
+function onRename(ev) {
+  for (const id of ev.lineIds ?? []) {
+    const li = document.querySelector(`#log li[data-line="${id}"]`);
+    if (!li) continue;
+    const w = li.querySelector(".who");
+    w.textContent = `${ev.to}:`;
+    w.classList.remove("nameable");
+    w.removeAttribute("title");
+  }
+  for (const li of document.querySelectorAll("#log li .to")) if (ev.from.some((f) => li.textContent === `→ ${whoLabel(f)}`)) li.textContent = `→ ${ev.to}`;
+  for (const t of state.threads.values()) if (ev.from.includes(t.who)) t.who = ev.to;
+  if (ev.from.some((f) => whoLabel(f) === state.lastThem.who)) state.lastThem.who = ev.to;
+  renderNow({ keepInput: true });
+  renderEarlier();
+}
+
+// Голос без имени («Собеседник 2» или имя по контексту) — по клику поле «Кто это?» с подсказками.
+function makeNameable(span, speaker) {
+  span.classList.add("nameable");
+  span.title = tr("rename.title");
+  span.tabIndex = 0;
+  const edit = () => {
+    if (span.querySelector("input")) return;
+    const input = el("input", "rename");
+    input.placeholder = tr("rename.ph");
+    input.setAttribute("list", "peopleList");
+    input.setAttribute("aria-label", tr("rename.ph"));
+    const done = (ok) => {
+      const name = input.value.trim();
+      input.remove();
+      if (ok && name) send({ type: "name-speaker", speaker, name });
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") (e.preventDefault(), done(true));
+      if (e.key === "Escape") done(false);
+    });
+    input.addEventListener("blur", () => done(true));
+    span.after(input);
+    input.focus();
+  };
+  span.addEventListener("click", edit);
+  span.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), edit()));
+}
+
+function addLine(who, text, cls, lineId, ev = null) {
   const li = el("li", cls);
+  if (lineId) li.dataset.line = lineId;
   if (cls === "sys" || cls === "err") li.textContent = `${who === "!" ? tr("error") : ""}${text}`;
   else {
-    li.append(el("span", "who", `${who}:`), el("span", "txt", text));
+    const whoSpan = el("span", "who", `${who}:`);
+    li.append(whoSpan, el("span", "txt", text));
+    if (ev && ev.channel !== 0 && ev.speaker != null && (ev.how === "voice" || ev.how === "single")) makeNameable(whoSpan, ev.speaker);
     if (lineId) {
       // Любую реплику — и свою тоже — можно отправить агенту.
       const b = el("button", "to-agent", "↗");
@@ -432,6 +490,11 @@ function renderContext(c) {
   $("warm").disabled = c.state === "warming" || c.state === "empty";
   $("warm").textContent = c.state === "warming" ? tr("warm.busy") : c.state === "ready" ? tr("warm.again") : tr("warm");
   $("ctxReady").hidden = c.state !== "ready";
+  // Кто будет на встрече — по заметкам; подсказки для поля «Кто это?» в стенограмме.
+  const people = c.people ?? [];
+  $("ctxPeople").hidden = !people.length;
+  $("ctxPeople").textContent = people.length === 1 ? tr("people.one", people[0]) : tr("people", people.join(", "));
+  $("peopleList").replaceChildren(...people.map((p) => Object.assign(document.createElement("option"), { value: p })));
   $("ctxTopic").textContent = c.topic;
   $("ctxQuestions").replaceChildren(
     ...c.questions.map((q, i) => {

@@ -88,6 +88,45 @@ export function buildJevRequest({ context, last, cards, topic = "", mine = false
   };
 }
 
+// Кому адресована реплика: выбор из участников встречи и «всем». Лёгкий запрос без карточек — ~0,2 с у Jev.
+export const EVERYONE = EN ? "everyone" : "всем";
+export function buildAddresseeRequest({ context, last, candidates }) {
+  const criteria = Object.fromEntries([
+    ...candidates.map((c) => [c, EN ? `the line is addressed to ${c}` : `реплика обращена к участнику ${c}`]),
+    [EVERYONE, EN ? "the line is addressed to everyone or to no one in particular" : "реплика обращена ко всем или ни к кому конкретно"],
+  ]);
+  return {
+    model: "jev-latest",
+    state: { [K.who]: PARTICIPANTS, [K.talk]: context.slice(-CONTEXT_LINES), [K.last]: last },
+    questions: { to: { type: "choice", instructions: EN ? "Who is the last line addressed to" : "К кому обращена последняя реплика", criteria } },
+  };
+}
+
+export async function judgeAddressee({ key, context, last, candidates }) {
+  const r = await fetch("https://api.typesafe.ai/v1/systemone", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify(buildAddresseeRequest({ context, last, candidates })),
+  });
+  if (!r.ok) throw new Error(`Jev HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const a = (await r.json()).answers.to;
+  return { to: a.choice, p: a.probabilities?.[a.choice] ?? 0 };
+}
+
+// Кто будет на встрече — из заметки владельца (свободный текст: понимает модель, код проверяет ответ).
+// Haiku по подписке, без инструментов. Владельца в списке нет.
+export async function extractPeople(notes) {
+  const schema = JSON.stringify({ type: "object", properties: { people: { type: "array", items: { type: "string" }, maxItems: 20 } }, required: ["people"] });
+  const system = EN
+    ? `From the notes, list the people other than ${P.name} who will be at the meeting — names as written. Nobody named — an empty list.`
+    : `Из заметок выпиши людей, кроме ${P.name}, которые будут на встрече, — имена, как написаны, в именительном падеже. Никого не названо — пустой список.`;
+  const out = await run("claude", ["-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+    "--disable-slash-commands", "--no-session-persistence", "--system-prompt", system, "--output-format", "json", "--json-schema", schema], notes);
+  const people = JSON.parse(out).structured_output?.people;
+  if (!Array.isArray(people)) throw new Error("модель не вернула список людей");
+  return [...new Set(people.map((x) => String(x).trim()).filter((x) => x && x.length <= 60))];
+}
+
 // Решение из ответов судьи. route: none | card | agent.
 export function decide({ toMe, cardId, cardP, fits, complexity }) {
   const flagged = toMe >= THRESHOLD;

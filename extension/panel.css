@@ -151,6 +151,11 @@ textarea { width: 100%; margin-top: 8px; resize: vertical; }
 .chips { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-wrap: wrap; gap: 4px; }
 .chips li { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; padding: 2px 4px 2px 9px; border-radius: 999px; background: var(--acc-bg); color: var(--acc); max-width: 100%; }
 .chip-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.people-line { font-size: 12px; color: var(--mute); margin: 4px 0 0; }
+.lines .to { color: var(--mute); font-size: 12px; margin-right: 6px; white-space: nowrap; }
+.lines .who.nameable { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.lines .who.nameable:hover, .lines .who.nameable:focus-visible { color: var(--acc); outline: none; }
+.lines input.rename { width: 9em; font-size: 12px; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--acc); background: var(--card); margin-right: 6px; }
 .chip-x { flex: none; border: 0; background: none; color: inherit; opacity: .6; cursor: pointer; font-size: 11px; line-height: 1; padding: 4px 5px; border-radius: 999px; }
 .chip-x:hover, .chip-x:focus-visible { opacity: 1; background: var(--soft); }
 .add-form { display: flex; gap: 6px; align-items: flex-end; margin-top: 10px; }

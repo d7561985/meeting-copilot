@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { openDeepgram } from "./deepgram.js";
 import { createPipeline } from "./pipeline.js";
-import { loadCards } from "./router.js";
+import { extractPeople, loadCards } from "./router.js";
 import { replayLines } from "./replay.js";
 import { Transcript } from "./transcript.js";
 import { MAX_FILE_BYTES, MeetingContext } from "./meeting.js";
@@ -35,7 +35,7 @@ const ui = new Set();
 // События текущей встречи — новая или переоткрытая панель получает их сразу и видит ветки и стенограмму.
 let history = [];
 let lastActivity = 0;
-const KEEP_EVENTS = new Set(["line", "card", "agent", "followup"]);
+const KEEP_EVENTS = new Set(["line", "card", "agent", "followup", "addressee", "rename"]);
 const broadcast = (ev) => {
   if (ev.kind === "status" || ev.kind === "error") console.log(`[${ev.kind}] ${ev.text}`);
   transcript.record(ev);
@@ -62,6 +62,24 @@ const sendAll = (ev) => {
   for (const c of ui) if (c.readyState === 1) c.send(s);
 };
 const sendContext = () => sendAll(meeting.summary());
+
+// Кто будет на встрече — из заметок (Haiku по подписке, несколько секунд). Один человек — им подписываем
+// чужие реплики, пока нет субтитров Meet и имени, данного вручную.
+async function updatePeople(m) {
+  if (!m.notes.length) {
+    m.people = [];
+    return sendContext();
+  }
+  try {
+    const people = await extractPeople(m.notes.join("\n"));
+    if (m !== meeting) return;
+    m.people = people;
+    console.log(`[status] участники встречи по заметкам: ${people.join(", ") || "не названы"}`);
+    sendContext();
+  } catch (e) {
+    console.log(`[status] участники встречи: ${e.message.slice(0, 200)}`);
+  }
+}
 
 async function warmUp() {
   if (meeting.state === "warming") return;
@@ -219,6 +237,7 @@ wss.on("connection", (ws, req) => {
       } catch {
         return;
       }
+      if (msg.type === "name-speaker") pipeline.nameSpeaker(Number(msg.speaker), msg.name);
       if (msg.type === "followup") pipeline.onFollowUp(Number(msg.threadId), String(msg.text ?? "").slice(0, 2000));
       if (msg.type === "new-meeting") newMeeting("кнопка в панели", "panel");
       if (msg.type === "ask") pipeline.askExplicit({ lineId: Number(msg.lineId) || null, text: String(msg.text ?? "") });
@@ -233,6 +252,7 @@ wss.on("connection", (ws, req) => {
         try {
           const r = meeting.add(String(msg.text ?? "").slice(0, 8000));
           console.log(`[status] контекст: ${r.kind} ${String(r.value).slice(0, 80)}`);
+          if (r.kind === "note") updatePeople(meeting);
         } catch (e) {
           ws.send(JSON.stringify(ctxError(e)));
         }
@@ -241,6 +261,7 @@ wss.on("connection", (ws, req) => {
       if (msg.type === "context-remove") {
         try {
           meeting.remove(String(msg.list), Number(msg.index));
+          if (msg.list === "notes") updatePeople(meeting);
         } catch (e) {
           ws.send(JSON.stringify(ctxError(e)));
         }
