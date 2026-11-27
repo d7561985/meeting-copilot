@@ -270,3 +270,37 @@ test("путь контекста: соседняя папка с тем же н
   const m = new MeetingContext(mkdtempSync(`${tmpdir()}/mc-`));
   assert.throws(() => m.addPath(`${homedir()}2/secret`), /домашней/);
 });
+
+test("контекст «что угодно»: ссылка, путь и текст по виду строки; пункт убирается; материалы — агенту", async () => {
+  const { MeetingContext } = await import("./meeting.js");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir, homedir } = await import("node:os");
+  const m = new MeetingContext(mkdtempSync(`${tmpdir()}/mc-`));
+  assert.deepEqual(m.add("https://example.com/report?q=1"), { kind: "link", value: "https://example.com/report?q=1" });
+  assert.equal(m.add("~").kind, "path");
+  assert.equal(m.add("Будет Валера из маркетинга, спросит про бюджет").kind, "note");
+  assert.equal(m.add("Посмотри https://example.com и скажи\nчто там").kind, "note", "ссылка внутри текста — заметка, агент откроет сам");
+  assert.throws(() => m.add("   "), /пусто/);
+  assert.deepEqual([m.links.length, m.paths.length, m.notes.length], [1, 1, 2]);
+  const b = m.brief();
+  assert.match(b, /ссылка https:\/\/example\.com\/report/);
+  assert.match(b, /Валера из маркетинга/);
+  assert.ok(b.includes(homedir()));
+  m.remove("notes", 0);
+  assert.equal(m.notes.length, 1);
+  assert.throws(() => m.remove("links", 5), /нет/);
+  m.remove("links", 0); m.remove("paths", 0); m.remove("notes", 0);
+  assert.equal(m.state, "empty");
+  m.state = "ready"; m.sessionId = "s1"; m.add("заметка");
+  assert.equal(m.state, "added", "новое после подготовки — снова «добавлено»");
+});
+
+test("агент читает интернет, но не правит файлы; права из профиля добавляются", async () => {
+  const { agentTools } = await import("./agent.js");
+  const t = agentTools();
+  const allowed = t[t.indexOf("--allowedTools") + 1].split(",");
+  const denied = t[t.indexOf("--disallowedTools") + 1].split(",");
+  for (const x of ["Read", "Grep", "WebSearch", "WebFetch"]) assert.ok(allowed.includes(x), x);
+  for (const x of ["Edit", "Write"]) assert.ok(denied.includes(x), x);
+  assert.ok(!allowed.includes("Bash") && denied.includes("Bash"), "без разрешения в профиле Bash запрещён");
+});

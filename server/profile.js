@@ -38,6 +38,7 @@ export const profile = {
   agentName: raw.agent?.name || o.company,
   agentDir: need(path(raw.agent?.dir), "agent.dir"),
   maxAuto: Number(raw.agent?.max_auto_per_meeting ?? 12),
+  agentAllow: raw.agent?.allow ?? [], // доп. права агенту, например "Bash(python3 scripts/kb.py:*)" — поиск по базе
   keyterms: raw.keyterms ?? [],
   cards: path(raw.cards),
   testAudio: path(raw.test_audio),

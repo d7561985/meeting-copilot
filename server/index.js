@@ -221,16 +221,22 @@ wss.on("connection", (ws, req) => {
         console.log(`[status] режим судьи: ${settings.judgeMode}`);
         sendAll(modeEvent());
       }
-      if (msg.type === "context-path") {
+      // «Добавить»: ссылка, путь или просто текст — что именно, решает вид строки.
+      if (msg.type === "context-add") {
         try {
-          console.log(`[status] контекст: путь ${meeting.addPath(msg.path)}`);
+          const r = meeting.add(String(msg.text ?? "").slice(0, 8000));
+          console.log(`[status] контекст: ${r.kind} ${String(r.value).slice(0, 80)}`);
         } catch (e) {
           ws.send(JSON.stringify({ kind: "error", text: `контекст: ${e.message}` }));
         }
         sendContext();
       }
-      if (msg.type === "context-notes") {
-        meeting.setNotes(msg.text);
+      if (msg.type === "context-remove") {
+        try {
+          meeting.remove(String(msg.list), Number(msg.index));
+        } catch (e) {
+          ws.send(JSON.stringify({ kind: "error", text: `контекст: ${e.message}` }));
+        }
         sendContext();
       }
       if (msg.type === "context-clear") {

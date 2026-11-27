@@ -1,6 +1,7 @@
 // Мост к агенту: Claude Code в папке проекта из профиля (agent.dir) — с её CLAUDE.md, скилами и документами.
 // Для копилота это чёрный ящик: вопрос → короткий ответ с источником.
-// Кошелёк — подписка: `claude -p` без --bare. Только чтение: правка и Bash запрещены.
+// Кошелёк — подписка: `claude -p` без --bare. Читает проект и интернет (поиск, страницы); правка и Bash запрещены,
+// кроме команд, разрешённых в профиле (agent.allow).
 // Сессия агента сохраняется — уточнения владельца продолжают её через --resume.
 import { readFileSync } from "node:fs";
 import { profile as P } from "./profile.js";
@@ -10,7 +11,14 @@ export const AGENT_DIR = P.agentDir;
 const PROMPT = readFileSync(new URL("./agent-prompt.md", import.meta.url), "utf-8")
   .replaceAll("{{name_dat}}", P.nameDat)
   .replaceAll("{{role}}", P.role);
-const TOOLS = ["--allowedTools", "Read,Grep,Glob,Skill", "--disallowedTools", "Edit,Write,Bash,NotebookEdit,WebFetch,WebSearch"];
+const READ = ["Read", "Grep", "Glob", "Skill", "WebSearch", "WebFetch"];
+// Bash запрещён целиком, если профиль не разрешил узкую команду (запрет сильнее разрешения — тогда его не ставим).
+export const agentTools = () => {
+  const bashAllowed = P.agentAllow.some((t) => t.startsWith("Bash("));
+  return ["--allowedTools", [...READ, ...P.agentAllow].join(","),
+    "--disallowedTools", ["Edit", "Write", "NotebookEdit", ...(bashAllowed ? [] : ["Bash"])].join(",")];
+};
+const TOOLS = agentTools();
 
 // Подписка — ресурс владельца: автоматических вопросов агенту — один за раз и не больше MAX_PER_SESSION
 // за встречу. Уточнения владелец задаёт сам — они в лимит не входят и не ждут очереди.
@@ -47,16 +55,17 @@ export async function askAgent(args) {
 export const askNow = (args) => ask(args);
 
 // extra — аргументы встречи: доступ к её материалам (--add-dir) и «горячая» сессия (--resume … --fork-session).
-async function ask({ question, speaker, context, model = "sonnet", extra = [] }) {
-  const prompt = PROMPT.replace("{{question}}", question).replace("{{speaker}}", speaker).replace("{{context}}", context.join("\n"));
+async function ask({ question, speaker, context, model = "sonnet", extra = [], brief = "" }) {
+  const prompt = PROMPT.replace("{{question}}", question).replace("{{speaker}}", speaker).replace("{{context}}", context.join("\n"))
+    .replace("{{meeting}}", brief ? `\n${brief}` : "");
   return claude(["--model", model, ...extra], prompt, model);
 }
 
 // Уточнение владельца по ветке «вопрос → ответ». Есть сессия агента — продолжаем её, нет (была только
 // карточка из банка) — начинаем новую с вопросом и карточкой в начале.
-export async function followUp({ sessionId, question, speaker, cardText, answer, text, model = "sonnet", extra = [], dirs = [] }) {
+export async function followUp({ sessionId, question, speaker, cardText, answer, text, model = "sonnet", extra = [], dirs = [], brief = "" }) {
   if (sessionId) {
-    const prompt = `${P.name} уточняет по этому же вопросу: «${text}»\nОтветь так же коротко (до 80 слов), только по файлам проекта, с источником.`;
+    const prompt = `${P.name} уточняет по этому же вопросу: «${text}»\nОтветь так же коротко (до 80 слов), с источником: путь к файлу или ссылка.`;
     return claude(["--model", model, "--resume", sessionId, ...dirs], prompt, model);
   }
   const prompt =
@@ -64,9 +73,11 @@ export async function followUp({ sessionId, question, speaker, cardText, answer,
     `Вопрос (${speaker}): «${question}»\n` +
     (cardText ? `Подсказка из банка карточек:\n${cardText}\n` : "") +
     (answer ? `Твой прошлый ответ:\n${answer}\n` : "") +
+    (brief ? `\n${brief}` : "") +
     `\nУточнение ${P.nameGen}: «${text}»\n\n` +
-    `Ищи точечно (Grep/Glob, затем Read нужного куска). Ответ — до 80 слов, по-русски, только из файлов проекта, с путём к файлу. ` +
-    `Нет в проекте — «В проекте нет: <что>».`;
+    `Ищи точечно (Grep/Glob, затем Read нужного куска); нет в проекте и материалах — WebSearch/WebFetch, ` +
+    `без внутренних имён и чисел в запросе. Ответ — до 80 слов, по-русски, с источником: путь к файлу или ссылка. ` +
+    `Не нашёл нигде — «Не нашёл: <что>».`;
   return claude(["--model", model, ...extra], prompt, model);
 }
 

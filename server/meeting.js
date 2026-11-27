@@ -1,4 +1,5 @@
-// Контекст встречи: файлы (презентация, PDF, документ), пути к папкам на Mac и заметки «о чём встреча».
+// Контекст встречи — что угодно: файлы (презентация, PDF, документ, картинка), пути на Mac, ссылки на страницы
+// и просто текст — что знаешь о встрече, людях, цифрах. Поле «Добавить» различает их по виду строки.
 // «Подготовить» — агент заранее читает материалы и проект и возвращает тему и вероятные вопросы
 // с ответами. Вопросы становятся карточками встречи (M1…) для судьи, а сессия агента — «горячей»:
 // следующие вопросы продолжают её копию (--resume --fork-session) и не читают всё заново.
@@ -7,7 +8,7 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AGENT_DIR } from "./agent.js";
+import { AGENT_DIR, agentTools } from "./agent.js";
 import { profile as P } from "./profile.js";
 import { run } from "./router.js";
 
@@ -25,6 +26,7 @@ const WARM_SCHEMA = JSON.stringify({
         required: ["question", "answer", "source"],
       },
     },
+    unreadable: { type: "array", items: { type: "string" } }, // ссылки и файлы, которые агент не смог открыть
   },
   required: ["topic", "questions"],
 });
@@ -34,7 +36,9 @@ export class MeetingContext {
     this.dir = dir;
     this.files = []; // {name, path, text?}
     this.paths = []; // абсолютные пути к папкам и файлам на Mac
-    this.notes = "";
+    this.links = []; // http(s)-ссылки — агент открывает их сам (WebFetch)
+    this.notes = []; // просто текст: что знаешь о встрече
+    this.unreadable = [];
     this.state = "empty"; // empty | added | warming | ready | error
     this.topic = "";
     this.questions = [];
@@ -67,9 +71,57 @@ export class MeetingContext {
     return p;
   }
 
-  setNotes(text) {
-    this.notes = String(text ?? "").slice(0, 4000);
+  // Что угодно из поля «Добавить». Вид строки — формат, не смысл: ссылка, путь, всё остальное — заметка.
+  add(raw) {
+    const s = String(raw ?? "").trim();
+    if (!s) throw new Error("пусто");
+    const oneLine = !s.includes("\n");
+    if (oneLine && /^https?:\/\/\S+$/i.test(s)) return { kind: "link", value: this.addLink(s) };
+    if (oneLine && /^["'«]?(file:\/\/|~(\/|$)|\/)/i.test(s)) return { kind: "path", value: this.addPath(s) };
+    return { kind: "note", value: this.addNote(s) };
+  }
+
+  addLink(raw) {
+    const u = new URL(raw);
+    if (!["http:", "https:"].includes(u.protocol)) throw new Error("ссылка должна начинаться с http:// или https://");
+    if (!this.links.includes(u.href)) this.links.push(u.href);
     this.markChanged();
+    return u.href;
+  }
+
+  addNote(text) {
+    const t = String(text).trim().slice(0, 4000);
+    this.notes.push(t);
+    this.markChanged();
+    return t;
+  }
+
+  // Убрать пункт: kind — files | paths | links | notes, index — номер в списке.
+  remove(kind, index) {
+    const list = { files: this.files, paths: this.paths, links: this.links, notes: this.notes }[kind];
+    if (!list || !(index >= 0 && index < list.length)) throw new Error("такого пункта нет");
+    list.splice(index, 1);
+    this.markChanged();
+    if (this.isEmpty()) this.state = "empty";
+  }
+
+  isEmpty() {
+    return !this.files.length && !this.paths.length && !this.links.length && !this.notes.length;
+  }
+
+  // Материалы встречи текстом — для «Подготовить» и для вопросов агенту, пока сессия не прогрета
+  // (в прогретой сессии они уже есть).
+  brief({ always = false } = {}) {
+    if (!always && this.state === "ready" && this.sessionId) return "";
+    const items = [
+      ...this.files.map((f) => `- файл ${f.path}${f.text ? ` (текст: ${f.text})` : ""}`),
+      ...this.paths.map((p) => `- ${p}`),
+      ...this.links.map((l) => `- ссылка ${l}`),
+    ];
+    return (
+      (items.length ? `Материалы встречи:\n${items.join("\n")}\n` : "") +
+      (this.notes.length ? `Что ${P.name} знает о встрече:\n${this.notes.map((n) => `- ${n}`).join("\n")}\n` : "")
+    );
   }
 
   markChanged() {
@@ -98,7 +150,9 @@ export class MeetingContext {
       state: this.state,
       files: this.files.map((f) => f.name),
       paths: this.paths,
+      links: this.links,
       notes: this.notes,
+      unreadable: this.unreadable,
       topic: this.topic,
       questions: this.questions,
       warmMs: this.warmMs,
@@ -114,29 +168,26 @@ export class MeetingContext {
   }
 
   async warmUp({ model = "sonnet" } = {}) {
-    if (!this.files.length && !this.paths.length && !this.notes.trim()) throw new Error("нечего готовить: добавь файл, путь или заметку");
+    if (this.isEmpty()) throw new Error("нечего готовить: добавь файл, ссылку, путь или заметку");
     this.state = "warming";
     this.error = "";
-    const list = [
-      ...this.files.map((f) => `- ${f.path}${f.text ? ` (текст: ${f.text})` : ""}`),
-      ...this.paths.map((p) => `- ${p}`),
-    ].join("\n");
     const prompt =
       `${P.name} (${P.role} ${P.company}) сейчас начнёт встречу. Подготовься, чтобы потом мгновенно отвечать на вопросы ${P.g.toHim}.\n\n` +
-      (list ? `Материалы встречи:\n${list}\n\n` : "") +
-      (this.notes.trim() ? `О чём встреча, со слов ${P.nameGen}: ${this.notes.trim()}\n\n` : "") +
-      `1. Прочитай материалы встречи (Read; у презентаций и документов есть текстовая версия .txt).\n` +
+      `${this.brief({ always: true })}\n` +
+      `1. Прочитай материалы встречи: файлы и папки — Read (у презентаций и документов есть текстовая версия .txt), ссылки — WebFetch.\n` +
       `2. Найди в проекте ${P.company} связанные документы (Grep/Glob) — прочитай нужные куски.\n` +
-      `3. Верни topic — о чём встреча, две фразы; questions — до 8 вопросов, которые вероятнее всего зададут ${P.nameDat}, ` +
-      `у каждого answer — прямой ответ одной-двумя фразами с числом, если есть, и source — путь к файлу.\n` +
-      `Только то, что есть в материалах и файлах проекта. Ничего не выдумывай.`;
+      `3. Если для вероятных вопросов нужен внешний факт (рынок, компании, технологии, цены) — WebSearch. ` +
+      `В поисковый запрос не вставляй внутренние имена, числа и названия — только общедоступное.\n` +
+      `4. Верни topic — о чём встреча, две фразы; questions — до 8 вопросов, которые вероятнее всего зададут ${P.nameDat}, ` +
+      `у каждого answer — прямой ответ одной-двумя фразами с числом, если есть, и source — путь к файлу или ссылка; ` +
+      `unreadable — ссылки и файлы, которые не удалось открыть.\n` +
+      `Только то, что есть в материалах, файлах проекта и найденных страницах. Ничего не выдумывай.`;
     const t0 = performance.now();
     try {
       const out = await run(
         "claude",
         ["-p", "--model", model, "--output-format", "json", "--json-schema", WARM_SCHEMA,
-          "--allowedTools", "Read,Grep,Glob,Skill", "--disallowedTools", "Edit,Write,Bash,NotebookEdit,WebFetch,WebSearch",
-          ...this.agentArgs({ fresh: true })],
+          ...agentTools(), ...this.agentArgs({ fresh: true })],
         prompt,
         { cwd: AGENT_DIR, timeoutMs: 360_000 },
       );
@@ -144,6 +195,7 @@ export class MeetingContext {
       const so = d.structured_output ?? {};
       this.topic = so.topic ?? "";
       this.questions = (so.questions ?? []).slice(0, 8);
+      this.unreadable = (so.unreadable ?? []).slice(0, 10);
       this.sessionId = d.session_id;
       this.warmMs = Math.round(performance.now() - t0);
       this.state = "ready";

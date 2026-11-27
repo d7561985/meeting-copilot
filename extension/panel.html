@@ -53,15 +53,15 @@
       <button id="ctxClose" class="icon-btn" aria-label="Закрыть">✕</button>
     </div>
     <div id="drop" class="drop" tabindex="0" role="button" aria-label="Добавить файлы контекста">
-      Перетащи презентацию, PDF или документ — или <u>выбери файлы</u>
+      Перетащи любые файлы — презентацию, PDF, документ, картинку — или <u>выбери</u>
       <input id="fileInput" type="file" multiple hidden>
     </div>
-    <form id="pathForm" class="field-row">
-      <input id="pathInput" placeholder="Путь или file:///… к папке, файлу" aria-label="Путь к папке или файлу">
+    <form id="addForm" class="add-form">
+      <textarea id="addInput" rows="2" placeholder="Ссылка, путь к папке или файлу — или просто текст: о чём встреча, кто будет, цифры" aria-label="Добавить в контекст: ссылку, путь или текст"></textarea>
       <button class="btn">Добавить</button>
     </form>
-    <textarea id="notes" rows="2" placeholder="О чём встреча, кто будет, чего ждёшь" aria-label="О чём встреча"></textarea>
     <ul id="ctxItems" class="chips"></ul>
+    <p id="ctxUnreadable" class="hint-line" hidden></p>
     <div class="sheet-actions">
       <button id="warm" class="btn primary">Подготовить</button>
       <button id="ctxClear" class="link">очистить</button>

@@ -405,11 +405,25 @@ function renderContext(c) {
     empty: "пусто", added: "добавлено — нажми «Подготовить»", warming: "агент читает материалы…",
     ready: `готов за ${Math.round(c.warmMs / 1000)} с`, error: `ошибка: ${c.error}`,
   }[c.state];
+  // Плашка на каждый пункт контекста: файл, путь, ссылка, заметка — с крестиком «убрать».
+  const chip = (list, i, icon, text, full) => {
+    const li = el("li", null);
+    li.title = full ?? text;
+    const x = el("button", "chip-x", "✕");
+    x.setAttribute("aria-label", `Убрать: ${text}`);
+    x.addEventListener("click", () => send({ type: "context-remove", list, index: i }));
+    li.append(el("span", "chip-t", `${icon} ${text}`), x);
+    return li;
+  };
+  const cut = (s, n = 60) => (s.length > n ? `${s.slice(0, n)}…` : s);
   $("ctxItems").replaceChildren(
-    ...c.files.map((f) => el("li", null, `📄 ${f}`)),
-    ...c.paths.map((p) => el("li", null, `📁 ${p.replace(/^\/Users\/[^/]+/, "~")}`)),
+    ...c.files.map((f, i) => chip("files", i, "📄", f)),
+    ...c.paths.map((p, i) => chip("paths", i, "📁", p.replace(/^\/Users\/[^/]+/, "~"))),
+    ...(c.links ?? []).map((l, i) => chip("links", i, "🔗", cut(l.replace(/^https?:\/\/(www\.)?/, "")), l)),
+    ...(c.notes ?? []).map((n, i) => chip("notes", i, "📝", cut(n.replace(/\s+/g, " ")), n)),
   );
-  if (document.activeElement !== $("notes")) $("notes").value = c.notes;
+  $("ctxUnreadable").hidden = !c.unreadable?.length;
+  $("ctxUnreadable").textContent = c.unreadable?.length ? `Не открылось: ${c.unreadable.join(", ")} — залей файлом` : "";
   $("warm").disabled = c.state === "warming" || c.state === "empty";
   $("warm").textContent = c.state === "warming" ? "Готовлю…" : c.state === "ready" ? "Подготовить заново" : "Подготовить";
   $("ctxReady").hidden = c.state !== "ready";
@@ -448,19 +462,18 @@ drop.addEventListener("drop", (e) => {
   e.preventDefault();
   upload([...e.dataTransfer.files]);
 });
-$("pathForm").addEventListener("submit", (e) => {
-  e.preventDefault();
-  if ($("pathInput").value.trim()) send({ type: "context-path", path: $("pathInput").value.trim() });
-  $("pathInput").value = "";
-});
-let notesTimer = null;
-$("notes").addEventListener("input", () => {
-  clearTimeout(notesTimer);
-  notesTimer = setTimeout(() => send({ type: "context-notes", text: $("notes").value }), 700);
+// «Добавить»: Enter — добавить, Shift+Enter — новая строка. Что это (ссылка, путь, текст), решает сервер.
+const addContext = () => {
+  const text = $("addInput").value.trim();
+  if (text) send({ type: "context-add", text });
+  $("addInput").value = "";
+};
+$("addForm").addEventListener("submit", (e) => (e.preventDefault(), addContext()));
+$("addInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) (e.preventDefault(), addContext());
 });
 $("warm").addEventListener("click", () => {
-  clearTimeout(notesTimer);
-  send({ type: "context-notes", text: $("notes").value });
+  addContext(); // недописанное в поле тоже идёт в контекст
   send({ type: "context-warm" });
 });
 $("ctxClear").addEventListener("click", () => send({ type: "context-clear" }));

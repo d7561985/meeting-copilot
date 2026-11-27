@@ -149,7 +149,12 @@ h3 { font-size: 12px; font-weight: 600; color: var(--mute); margin: 18px 4px 6px
 .drop.over, .drop:hover, .drop:focus-visible { border-color: var(--acc); color: var(--fg); }
 textarea { width: 100%; margin-top: 8px; resize: vertical; }
 .chips { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-wrap: wrap; gap: 4px; }
-.chips li { font-size: 12px; padding: 2px 9px; border-radius: 999px; background: var(--acc-bg); color: var(--acc); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chips li { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; padding: 2px 4px 2px 9px; border-radius: 999px; background: var(--acc-bg); color: var(--acc); max-width: 100%; }
+.chip-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip-x { flex: none; border: 0; background: none; color: inherit; opacity: .6; cursor: pointer; font-size: 11px; line-height: 1; padding: 4px 5px; border-radius: 999px; }
+.chip-x:hover, .chip-x:focus-visible { opacity: 1; background: var(--soft); }
+.add-form { display: flex; gap: 6px; align-items: flex-end; margin-top: 10px; }
+.add-form textarea { margin-top: 0; min-height: 40px; }
 .sheet-actions { display: flex; gap: 10px; align-items: center; margin: 8px 0; }
 .link { border: 0; background: none; color: var(--mute); text-decoration: underline; padding: 0; font-size: 12px; }
 .topic { font-size: 13px; margin: 8px 0; }
