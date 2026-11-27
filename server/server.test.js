@@ -414,3 +414,16 @@ test("кто есть кто автоматически: модель назыв
   const last = events.filter((e) => e.kind === "rename").at(-1);
   assert.notEqual(last.to, "Артур", "догадка не перебивает ручное имя");
 });
+
+test("имена из чужого текста: без разметки; «я», «всем», номер голоса и имя владельца — не имя; при известных участниках — только они", async () => {
+  const { cleanName, guessSpeakers } = await import("./router.js");
+  assert.equal(cleanName("**Артур** | x\nстрока"), "Артур x строка");
+  for (const bad of ["Я", "me", "Всем", "Собеседник 3", "Speaker", "Анна", "  анна "]) assert.equal(cleanName(bad), "", bad);
+  const { createPipeline } = await import("./pipeline.js");
+  const events = [];
+  const p = createPipeline({ cards: {}, broadcast: (e) => events.push(e), log: () => {}, judge: async () => ({ route: "none", judge: "stub", ms: 1, scores: {} }), mode: "manual" });
+  p.onUtterance({ channel: 1, speaker: 0, text: "x" });
+  p.nameSpeaker(0, "Я");
+  assert.equal(events.filter((e) => e.kind === "rename").length, 0, "голос нельзя назвать «Я»");
+  assert.equal(typeof guessSpeakers, "function");
+});

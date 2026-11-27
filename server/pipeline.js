@@ -8,7 +8,7 @@
 import { askAgent, askNow, followUp, resetSession } from "./agent.js";
 import { profile as P } from "./profile.js";
 import { CHANNEL_ME, CHANNEL_THEM } from "./deepgram.js";
-import { CONTEXT_LINES, EVERYONE, guessSpeakers, judgeAddressee, judgeHaiku, judgeJev } from "./router.js";
+import { CONTEXT_LINES, EVERYONE, cleanName, guessSpeakers, judgeAddressee, judgeHaiku, judgeJev } from "./router.js";
 
 // Одну карточку не показываем повторно в течение минуты: вопрос, разрезанный паузой, даёт её дважды.
 export const SAME_CARD_PAUSE_MS = 60_000;
@@ -173,7 +173,7 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
     // Владелец назвал голос: «Собеседник 2» — это Валера. Прошлые реплики этого голоса тоже переподписываем
     // (кроме подписанных по субтитрам), стенограмма и панель получают rename.
     nameSpeaker(speaker, name) {
-      const to = String(name ?? "").trim().slice(0, 60);
+      const to = cleanName(name);
       if (!Number.isInteger(speaker) || speaker < 0 || !to) return;
       aliases.set(speaker, to);
       guesses.delete(speaker);

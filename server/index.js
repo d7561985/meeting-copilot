@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { openDeepgram } from "./deepgram.js";
 import { createPipeline } from "./pipeline.js";
-import { extractPeople, loadCards, makeTitle } from "./router.js";
+import { cleanName, extractPeople, loadCards, makeTitle } from "./router.js";
 import { replayLines } from "./replay.js";
 import { Transcript } from "./transcript.js";
 import { MAX_FILE_BYTES, MeetingContext } from "./meeting.js";
@@ -218,7 +218,7 @@ const http = createServer((req, res) => {
         }
         if (typeof m.title === "string" && m.title.trim()) transcript.setTitle(m.title);
         if (Array.isArray(m.participants)) {
-          const others = m.participants.map((n) => String(n).trim()).filter((n) => n && !SELF_NAMES.test(n)).slice(0, 30);
+          const others = [...new Set(m.participants.map(cleanName).filter((n) => n && !SELF_NAMES.test(n)))].slice(0, 30);
           if (others.join("|") !== meeting.meetPeople.join("|")) {
             meeting.meetPeople = others;
             console.log(`[status] участники по плиткам Meet: ${others.join(", ") || "—"}`);

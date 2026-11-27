@@ -131,7 +131,7 @@ export class Transcript {
 
   // Название встречи (из Meet или придуманное по содержанию) — в первую строку файла: «# Название — дата».
   setTitle(title) {
-    const t = String(title ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+    const t = String(title ?? "").replace(/[\u0000-\u001f\u007f*|`#]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
     if (!t || !this.path || t === this.title) return;
     this.title = t;
     Transcript.retitle(this.path, t);

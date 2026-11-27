@@ -124,7 +124,17 @@ export async function extractPeople(notes) {
     "--disable-slash-commands", "--no-session-persistence", "--system-prompt", system, "--output-format", "json", "--json-schema", schema], notes);
   const people = JSON.parse(out).structured_output?.people;
   if (!Array.isArray(people)) throw new Error("модель не вернула список людей");
-  return [...new Set(people.map((x) => String(x).trim()).filter((x) => x && x.length <= 60))];
+  return [...new Set(people.map(cleanName).filter(Boolean))];
+}
+
+// Имя человека из чужого текста (модель, Meet, заметки): без разметки и переносов, до 60 знаков. Пусто — если это
+// «я», «всем», номер голоса или имя самого владельца: такими подписями нельзя назвать собеседника.
+export function cleanName(raw) {
+  const n = String(raw ?? "").replace(/[\u0000-\u001f\u007f*|`[\]<>#_~]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+  const low = n.toLowerCase();
+  if (!n || [P.name, "я", "me", "you", "вы", "всем", "everyone"].some((x) => x.toLowerCase() === low)) return "";
+  if (/^(собеседник|speaker)( \d+)?$/i.test(n)) return "";
+  return n;
 }
 
 // Кто есть кто: голоса Deepgram без имени («Собеседник 2») → имена по смыслу разговора — кто к кому обращается
@@ -154,9 +164,12 @@ export async function guessSpeakers({ people, voices, lines }) {
     "--disable-slash-commands", "--no-session-persistence", "--system-prompt", system, "--output-format", "json", "--json-schema", schema],
   lines.join("\n").slice(-15000));
   const got = JSON.parse(out).structured_output?.voices ?? [];
+  // Участники известны — принимаем только их имена; иначе — любое чистое имя из разговора.
+  const known = new Map(people.map((p) => [cleanName(p).toLowerCase(), cleanName(p)]));
   return got
-    .map((v) => ({ voice: String(v.voice ?? "").trim(), name: String(v.name ?? "").trim() }))
-    .filter((v) => voices.includes(v.voice) && v.name && v.name.length <= 60 && v.name !== P.name);
+    .map((v) => ({ voice: String(v.voice ?? "").trim(), name: cleanName(v.name) }))
+    .map((v) => (people.length ? { ...v, name: known.get(v.name.toLowerCase()) ?? "" } : v))
+    .filter((v) => voices.includes(v.voice) && v.name);
 }
 
 // Название встречи по стенограмме — когда в Meet его нет (только код). Haiku по подписке, 3–7 слов.
