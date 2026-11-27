@@ -6,7 +6,7 @@ Your own copilot for calls. It listens to the call tab and your microphone. When
 
 Everything runs on your Mac: the extension is only ears and a screen; keys and logic live on a local server. Who you are, where your project is and what your cards say — all of that sits in your **profile** (`profile/`, never committed).
 
-The panel, prompts and the judge speak **Russian** by default; Deepgram recognises Russian and English mixed in one call.
+The panel follows your browser language (Russian or English; `ui_language` in the profile overrides it). Prompts, agent answers and transcripts follow the profile's `language` (`ru` or `en`, by default the system language). Deepgram recognises Russian and English mixed in one call.
 
 ## How it works
 
@@ -26,35 +26,43 @@ Chrome side panel: the current question large, the answer, follow-ups, "earlier 
 
 ## What it does
 
-- **The question to you, large.** Who asked, where the answer comes from («Банк · А4» — bank card, «Встреча · M3» — meeting card, or the agent's name), a one-line answer, reasons, a fact. Below — «Раньше на встрече» (earlier in the meeting): click to bring a past question back up.
+- **The question to you, large.** Who asked, where the answer comes from (Bank · A4, Meeting · M3, or the agent's name), a one-line answer, reasons, a fact. Below — Earlier in the meeting: click to bring a past question back up.
 - **Follow-ups.** Under the answer there is a field to ask the agent more: it continues the same agent session (`claude -p --resume`), so the agent remembers the files it has read.
 - **Ask the agent explicitly.** «↗» next to any transcript line, including yours, or the ask field at the bottom — answered right away, outside the queue and the limit.
-- **Judge mode:** «Вручную» (manual) — the judge stays silent; «Собеседники» (others) — judges their lines; «Все» (all) — yours too, asking "do you need a reference right now".
-- **Meeting context.** Drop a deck, PDF or document, paste a folder path (or `file:///…`) and a couple of words on what the meeting is about → «Подготовить» (prepare). The agent reads the materials and the project in advance and returns the topic and up to 8 likely questions with answers. They become meeting cards M1…M8, and later questions go to the already warmed-up agent session.
-- **Speaker names** from Meet captions: Deepgram tells voices apart by number, Meet knows the names — the server matches them by time. Captions must be on (key `c`); your own («You» / «Вы») are skipped.
+- **Judge mode:** Manual — the judge stays silent; Others — judges their lines; All — yours too, asking "do you need a reference right now".
+- **Meeting context — anything.** Drop any files, or type into one Add field: a link, a folder or file path (`~/…`, `file:///…`) or just text — who is coming, what it is about, numbers. Prepare: the agent reads the materials and links, searches the project and, if needed, the web, and returns the topic and up to 8 likely questions with answers and sources. They become meeting cards M1…M8, and later questions go to the warmed-up agent session.
+- **The agent thinks beyond the files.** It works out what is really being asked, searches the project, then the web (WebSearch) when the project has no answer, and marks web facts «(web)» with a link. Whole pages are opened only for links you added to the meeting; nothing internal goes into search queries.
+- **Who is speaking.** "Me" is always the microphone channel. The others: Meet captions (key `c`) if on; otherwise the names from Meet's video tiles and from your notes — one other person means every other line is theirs; otherwise a model matches Deepgram voices to names from the conversation (who addresses whom by name) every few lines, marked *by meaning*. Click any unnamed or guessed speaker in the transcript to name the voice — earlier lines and the file are relabelled.
+- **Who is talking to whom.** Every line gets an addressee — you, a participant or everyone — picked by Jev in ~0.2 s («→ Arthur»).
+- **Meetings history.** The Meetings sheet lists past meetings by title — the Meet title (calendar event), or a title made up from the transcript — with date, line count and whether it went to the knowledge base; click opens the transcript.
+- **After the meeting — into your knowledge base.** On New meeting or after 15 minutes of silence, a real meeting (20+ lines, the other side spoke) goes to the agent with `after_meeting.prompt` from the profile: by default it writes the outcome to `docs/meetings/` — who, decisions, promises with verbatim quotes and times, what changed since earlier meetings. The agent may write only where `after_meeting.allow` says.
 - **Live status**: "listening · who is speaking" with a wave, pause (audio stops going to Deepgram and is not billed), «+» — new meeting. A new meeting also starts by itself after 15 minutes of silence.
-- **Transcript** of every meeting — `transcripts/YYYY-MM-DD_HH-MM-SS.md`; «скачать .md» in the panel downloads it.
+- **Transcript** of every meeting — `transcripts/YYYY-MM-DD_HH-MM-SS.md`: `[hh:mm:ss] **Who → To whom:** text`, and a Speakers table at the end (how each speaker was established). Download .md in the panel.
 - **Mac service**: the server runs under launchd, starts at login and after a crash; a menu-bar icon shows status and offers restart, stop, new meeting, log.
 
 ## Profile
 
-Everything personal lives in `profile/` at the project root (git-ignored). Until it exists, the server runs on `profile.example/` — a made-up Anna, CTO of Acme. A different folder: `COPILOT_PROFILE=<path>`.
+Everything personal lives in `profile/` at the project root (git-ignored). Until it exists, the server runs on `profile.example/` — a made-up Anna, CTO of Acme, in Russian; `profile.example.en/` is the English one. A different folder: `COPILOT_PROFILE=<path>`.
 
 ```bash
-cp -r profile.example profile
+cp -r profile.example.en profile
 ```
 
 `profile/profile.json`:
 
 | Field | What it is |
 |---|---|
-| `owner.name`, `name_gen`, `name_dat`, `name_acc` | Your name in Russian cases — the judge prompts are Russian: «Анна», «Анны», «Анне», «Анну» |
+| `language` | `en` or `ru` — prompts, agent answers, transcripts. By default the system language |
+| `ui_language` | Panel language instead of the browser's. Optional |
+| `owner.name` | Your name. For `ru` also `name_gen`, `name_dat`, `name_acc` — the Russian cases: «Анна», «Анны», «Анне», «Анну» |
 | `owner.gender` | `m` or `f` — for «он должен / она должна», «его / её» |
 | `owner.role`, `owner.company` | Role and company: «CTO», «Acme» |
 | `participants` | Who is usually in your meetings — a sentence or two for the judge. Optional |
 | `agent.name` | How the agent is labelled in the panel. Defaults to the company |
 | `agent.dir` | Project folder where Claude Code answers: `~/projects/acme` |
 | `agent.max_auto_per_meeting` | Automatic agent questions per meeting, 12 by default |
+| `agent.allow` | Extra narrow permissions for the agent, e.g. `Bash(python3 scripts/kb.py:*)` to search your knowledge base. Optional |
+| `after_meeting` | `{prompt, allow, min_lines}` — what the agent does with a finished meeting and where it may write. `{{transcript}}`, `{{materials}}` in the prompt. Optional |
 | `keyterms` | Colleagues' names and terms — recognition hints for Deepgram |
 | `cards` | Answer bank, path relative to the profile folder. Optional: without it everything goes to the agent |
 | `test_audio` | WAV with questions for the `/test` page. Optional |
@@ -63,7 +71,7 @@ cp -r profile.example profile
 
 **Answer bank** — `cards.json`: `{"A1": {"judge": "«question» — short answer for the judge", "full": "Ответ: …\nПочему: …\nФакт: …"}}`. Example — `profile.example/cards.json`.
 
-**Agent** — plain Claude Code in `agent.dir`: the better its CLAUDE.md, skills and documents, the better the answers. The question template is `server/agent-prompt.md`. The agent may only read: Read, Grep, Glob, Skill; editing, Bash and web are disallowed.
+**Agent** — plain Claude Code in `agent.dir`: the better its CLAUDE.md, skills and documents, the better the answers. The question template is `server/agent-prompt.md` (`agent-prompt.en.md`). It runs in `dontAsk` mode with no MCP connectors: only what is explicitly allowed works — Read, Grep, Glob, Skill, WebSearch, WebFetch for the meeting's links, plus `agent.allow`; editing and Bash are denied. The after-meeting agent uses only the project's settings (not your global Claude Code allow rules) and may write only to `after_meeting.allow` paths.
 
 ## Getting started
 
@@ -77,16 +85,17 @@ You need macOS, Chrome, Node.js 20+, [Claude Code](https://claude.com/claude-cod
 
 ## Checking without a call
 
-- **Tests:** `cd server && npm test` — on the made-up profile, no keys needed.
+- **Tests:** `cd server && npm test` — on both made-up profiles (ru and en), no keys needed.
 - **Replay a transcript as text:** `node server/index.js --replay` (with the service stopped) and http://127.0.0.1:8787/panel — the server runs the profile's `replay` through the judge (`REPLAY_FROM`, `REPLAY_TO`, `REPLAY_GAP_MS`).
 - **Audio without the extension:** `node server/stream-file.js <recording.wav>` — a 16 kHz mono WAV goes in as the "them" channel.
 - **The whole extension:** http://127.0.0.1:8787/test — the tab plays `test_audio`, and the extension listens to it as if it were a call. Record questions with the Mac voice: `say -v Milena -o q.aiff -f questions.txt && afconvert -f WAVE -d LEI16@16000 q.aiff q.wav`.
 
 ## Limitations
 
-- Speaker names work only in Google Meet and only with captions on. Meet's markup uses generated class names: Google changes them, and name reading (`extension/meet-names.js`) will need fixing. Audio is captured from any tab (Zoom, Teams in the browser), but without names.
+- Names from captions, video tiles and the meeting title work only in Google Meet. Meet's markup uses generated class names: Google changes them, and `extension/meet-names.js` will need fixing. Reading names from video tiles has not been checked on a live call yet — the server logs what arrives. Audio is captured from any tab (Zoom, Teams in the browser); there the model matches voices to names from the conversation only.
+- Automatic naming is a guess: with known participants it named both voices right on a real call by line 48 of 116; with no names known at all it often names nobody — people rarely say each other's names.
 - Menu-bar icon and service — macOS only (launchd, Swift). The server and the extension run anywhere.
-- The interface and prompts are in Russian.
+- English prompts for the judge are a translation; its accuracy was measured on Russian ones only.
 - The agent answers in 20–50 s, so it is the second card after the bank's. With «Подготовить» before the meeting it is faster: the session is already warmed up.
 - Meet captions are no good as the text source: while one person speaks, Meet keeps one entry and keeps rewriting it — phrases merge and a question arrives up to 30 s late. So the text comes from Deepgram, and only names come from the captions.
 
@@ -94,7 +103,8 @@ You need macOS, Chrome, Node.js 20+, [Claude Code](https://claude.com/claude-cod
 
 - **Deepgram** — your key. About $1.1 per hour of a call: 2 channels × (recognition + keyterm hints + speaker diarization), deepgram.com/pricing as of November 2026. Call audio leaves your Mac; `mip_opt_out=true` — Deepgram does not train on it.
 - **Jev (TypeSafe)** — your key. About $0.10–0.15 per hour: only input tokens are billed. Utterances and the answer bank leave your Mac.
-- **Claude** — subscription only: `claude -p` without `--bare`, no API key. The agent gets at most 12 automatic questions per meeting, one at a time; only the latest waiting question is kept.
+- **Claude** — subscription only: `claude -p` without `--bare`, no API key. The agent gets at most 12 automatic questions per meeting, one at a time; only the latest waiting question is kept. Small Haiku calls: people from your notes, speaker names every few lines, the meeting title. One longer run per real meeting for `after_meeting`.
+- **Web** — the agent's search queries go to the search provider; it is told never to put internal names or numbers into them.
 - **The server** listens on 127.0.0.1 only. It accepts only its own Host (`127.0.0.1:8787`, `localhost:8787` — protection against DNS rebinding) and only its own extension and panel by Origin: neither an open web page nor another Chrome extension can read the transcript or ask the agent.
 - **Local and not in git:** `.env`, `profile/`, `transcripts/`, `meetings/` (meeting materials), `out/`.
 
