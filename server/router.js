@@ -7,23 +7,53 @@ import { profile as P } from "./profile.js";
 export const THRESHOLD = 0.5; // порог проверен на записи встречи; на живых встречах не подбираем
 export const CONTEXT_LINES = 6;
 
-// Формулировки судьи — с именем из профиля. Точность Jev мерили на них: меняешь смысл — перемерь.
-const TO_ME_YES =
-  `Спрашивают ${P.nameAcc} о ${P.g.his} плане, числах, сроках, ресурсах, ответственности, ` +
-  `или просят ${P.g.his} что-то показать, объяснить, уточнить`;
-const TO_ME_NO =
-  `Говорит ${P.g.self} ${P.name}; реплика обращена к другому участнику; согласие, реплика по ходу, ` +
-  "мысль вслух, организационное";
-const COMPLEXITY = [
-  "Простой: ответ — одна фраза или одно число",
-  "Средний: нужно найти факт в документах проекта",
-  "Сложный: нужно сопоставить несколько источников или посчитать",
-];
+// Формулировки судьи — с именем из профиля, на языке профиля. Точность Jev мерили на русских — меняешь смысл,
+// перемерь; английские не мерили.
+const EN = P.lang === "en";
+const TO_ME_YES = EN
+  ? `Someone asks ${P.name} about ${P.ge.his} plan, numbers, deadlines, resources, responsibilities, ` +
+    `or asks ${P.ge.him} to show, explain or clarify something`
+  : `Спрашивают ${P.nameAcc} о ${P.g.his} плане, числах, сроках, ресурсах, ответственности, ` +
+    `или просят ${P.g.his} что-то показать, объяснить, уточнить`;
+const TO_ME_NO = EN
+  ? `${P.name} is speaking; the line is addressed to another participant; agreement, a passing remark, ` +
+    "thinking aloud, logistics"
+  : `Говорит ${P.g.self} ${P.name}; реплика обращена к другому участнику; согласие, реплика по ходу, ` +
+    "мысль вслух, организационное";
+const COMPLEXITY = EN
+  ? [
+      "Simple: the answer is one sentence or one number",
+      "Medium: a fact has to be found in the project documents",
+      "Hard: several sources have to be combined or something calculated",
+    ]
+  : [
+      "Простой: ответ — одна фраза или одно число",
+      "Средний: нужно найти факт в документах проекта",
+      "Сложный: нужно сопоставить несколько источников или посчитать",
+    ];
 
 export const PARTICIPANTS = P.participants;
 // Режим «все, включая меня»: про реплику самого владельца судья решает, нужен ли ему факт из проекта.
-const MINE_YES = `${P.name} спрашивает или говорит о том, для чего ${P.g.him} нужен факт, число, срок или документ из проекта`;
-const MINE_NO = `Реплика ${P.nameGen} не требует справки: рассказ, согласие, организационное, вопрос не по проекту`;
+const MINE_YES = EN
+  ? `${P.name} asks or talks about something for which ${P.ge.he} needs a fact, number, deadline or document from the project`
+  : `${P.name} спрашивает или говорит о том, для чего ${P.g.him} нужен факт, число, срок или документ из проекта`;
+const MINE_NO = EN
+  ? `${P.name}'s line needs no reference: a story, agreement, logistics, a question unrelated to the project`
+  : `Реплика ${P.nameGen} не требует справки: рассказ, согласие, организационное, вопрос не по проекту`;
+// Ключи и вопросы запроса к судье.
+const K = EN
+  ? { who: "participants", topic: "meeting topic", talk: "conversation", last: "last line", cards: "cards",
+      mine: `${P.name} needs a reference for the last line (${P.ge.his} own) right now`,
+      toMe: `The last line is a question or request to ${P.name} that ${P.ge.he} must answer now`,
+      card: "Which card in «cards» directly answers the last line",
+      fits: "At least one card in «cards» directly answers the last line",
+      hard: "How hard is it to answer the last line" }
+  : { who: "участники", topic: "тема встречи", talk: "разговор", last: "последняя реплика", cards: "карточки",
+      mine: `${P.nameDat} сейчас нужна справка по последней реплике (своей)`,
+      toMe: `Последняя реплика — вопрос или просьба к ${P.nameDat}, на которую ${P.g.must} ответить сейчас`,
+      card: "Какая карточка из «карточки» прямо отвечает на последнюю реплику",
+      fits: "Хотя бы одна карточка из «карточки» прямо отвечает на последнюю реплику",
+      hard: "Насколько сложно ответить на последнюю реплику" };
 
 // Банк карточек необязателен: без него судья решает только «мне ли» и сложность, всё — агенту.
 export function loadCards(path) {
@@ -34,30 +64,26 @@ export function buildJevRequest({ context, last, cards, topic = "", mine = false
   const judgeCards = Object.fromEntries(Object.entries(cards).map(([k, v]) => [k, v.judge]));
   const hasCards = Object.keys(judgeCards).length > 0;
   const state = {
-    "участники": PARTICIPANTS,
-    ...(topic ? { "тема встречи": topic } : {}),
-    "разговор": context.slice(-CONTEXT_LINES),
-    "последняя реплика": last,
-    ...(hasCards ? { "карточки": judgeCards } : {}),
+    [K.who]: PARTICIPANTS,
+    ...(topic ? { [K.topic]: topic } : {}),
+    [K.talk]: context.slice(-CONTEXT_LINES),
+    [K.last]: last,
+    ...(hasCards ? { [K.cards]: judgeCards } : {}),
   };
   return {
     model: "jev-latest",
     state,
     questions: {
       to_me: mine
-        ? { type: "noul", instructions: `${P.nameDat} сейчас нужна справка по последней реплике (своей)`, criteria: { true: MINE_YES, false: MINE_NO } }
-        : {
-            type: "noul",
-            instructions: `Последняя реплика — вопрос или просьба к ${P.nameDat}, на которую ${P.g.must} ответить сейчас`,
-            criteria: { true: TO_ME_YES, false: TO_ME_NO },
-          },
+        ? { type: "noul", instructions: K.mine, criteria: { true: MINE_YES, false: MINE_NO } }
+        : { type: "noul", instructions: K.toMe, criteria: { true: TO_ME_YES, false: TO_ME_NO } },
       ...(hasCards
         ? {
-            card: { type: "choice", instructions: "Какая карточка из «карточки» прямо отвечает на последнюю реплику", criteria: judgeCards },
-            card_fits: { type: "noul", instructions: "Хотя бы одна карточка из «карточки» прямо отвечает на последнюю реплику" },
+            card: { type: "choice", instructions: K.card, criteria: judgeCards },
+            card_fits: { type: "noul", instructions: K.fits },
           }
         : {}),
-      complexity: { type: "score", instructions: "Насколько сложно ответить на последнюю реплику", criteria: COMPLEXITY },
+      complexity: { type: "score", instructions: K.hard, criteria: COMPLEXITY },
     },
   };
 }
@@ -103,15 +129,24 @@ export async function judgeJev({ key, context, last, cards, topic, mine }) {
 // Запасной судья: Haiku по подписке. `claude -p` без --bare: только вход по подписке, ключ API не читается.
 export async function judgeHaiku({ context, last, cards, topic = "", mine = false }) {
   const ids = Object.keys(cards);
-  const rule = mine
-    ? `to_me = true, если ${P.nameDat} сейчас нужна справка по ${P.g.his} реплике: ${MINE_YES}. false, если: ${MINE_NO}.`
-    : `to_me = true, если последняя реплика — вопрос или просьба к ${P.nameDat}: ${TO_ME_YES}. false, если: ${TO_ME_NO}.`;
-  const system =
-    `Ты — судья живого созвона. ${PARTICIPANTS}${topic ? ` Тема встречи: ${topic}` : ""}\n` +
-    `${rule}\n` +
-    `card — id карточки, которая прямо отвечает на последнюю реплику, иначе "none".\n` +
-    `complexity — 0, 1 или 2: ${COMPLEXITY.join("; ")}.\n=== КАРТОЧКИ ===\n` +
-    ids.map((k) => `${k}: ${cards[k].judge}`).join("\n");
+  const rule = EN
+    ? mine
+      ? `to_me = true if ${P.name} needs a reference for ${P.ge.his} line right now: ${MINE_YES}. false if: ${MINE_NO}.`
+      : `to_me = true if the last line is a question or request to ${P.name}: ${TO_ME_YES}. false if: ${TO_ME_NO}.`
+    : mine
+      ? `to_me = true, если ${P.nameDat} сейчас нужна справка по ${P.g.his} реплике: ${MINE_YES}. false, если: ${MINE_NO}.`
+      : `to_me = true, если последняя реплика — вопрос или просьба к ${P.nameDat}: ${TO_ME_YES}. false, если: ${TO_ME_NO}.`;
+  const system = EN
+    ? `You judge a live call. ${PARTICIPANTS}${topic ? ` Meeting topic: ${topic}` : ""}\n` +
+      `${rule}\n` +
+      `card — id of the card that directly answers the last line, otherwise "none".\n` +
+      `complexity — 0, 1 or 2: ${COMPLEXITY.join("; ")}.\n=== CARDS ===\n` +
+      ids.map((k) => `${k}: ${cards[k].judge}`).join("\n")
+    : `Ты — судья живого созвона. ${PARTICIPANTS}${topic ? ` Тема встречи: ${topic}` : ""}\n` +
+      `${rule}\n` +
+      `card — id карточки, которая прямо отвечает на последнюю реплику, иначе "none".\n` +
+      `complexity — 0, 1 или 2: ${COMPLEXITY.join("; ")}.\n=== КАРТОЧКИ ===\n` +
+      ids.map((k) => `${k}: ${cards[k].judge}`).join("\n");
   const schema = JSON.stringify({
     type: "object",
     properties: { to_me: { type: "boolean" }, card: { type: "string", enum: [...ids, "none"] }, complexity: { type: "integer", enum: [0, 1, 2] } },
@@ -120,7 +155,9 @@ export async function judgeHaiku({ context, last, cards, topic = "", mine = fals
   const t0 = performance.now();
   const out = await run("claude", ["-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
     "--disable-slash-commands", "--no-session-persistence", "--system-prompt", system, "--output-format", "json", "--json-schema", schema],
-  `Разговор:\n${context.slice(-CONTEXT_LINES).join("\n")}\n\nПоследняя реплика:\n${last}`);
+  EN
+    ? `Conversation:\n${context.slice(-CONTEXT_LINES).join("\n")}\n\nLast line:\n${last}`
+    : `Разговор:\n${context.slice(-CONTEXT_LINES).join("\n")}\n\nПоследняя реплика:\n${last}`);
   const so = JSON.parse(out).structured_output ?? {};
   const has = so.card && so.card !== "none";
   return {

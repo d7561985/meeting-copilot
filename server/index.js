@@ -24,6 +24,8 @@ const env = loadEnv(join(ROOT, ".env"));
 // Своё расширение: ID распакованного плагина — из пути к папке extension/; загрузил из другой папки — extension_id в профиле.
 const EXTENSION_ID = profile.extensionId || extensionIdFor(realpathSync(join(ROOT, "extension")));
 const guard = makeGuard({ port: PORT, extensionIds: [EXTENSION_ID] });
+// Ошибка контекста для панели: код и параметры переведёт панель (i18n.js); без кода — текст ошибки как есть.
+const ctxError = (e) => ({ kind: "error", code: e.code ?? "err.ctx", params: e.code ? e.params : [e.message], text: `контекст: ${e.message}` });
 const cards = loadCards(profile.cards);
 console.log(`[status] профиль: ${PROFILE_DIR} · ${profile.name}, агент ${profile.agentName} в ${profile.agentDir} · карточек в банке: ${Object.keys(cards).length}`);
 if (!existsSync(profile.agentDir)) console.log(`[status] нет папки агента ${profile.agentDir} — вопросы агенту будут с ошибкой (agent.dir в профиле)`);
@@ -80,7 +82,8 @@ function stamp() {
 }
 
 // «Новая встреча»: чистый контекст судьи и агента, новые ветки, новый файл стенограммы.
-function newMeeting(reason) {
+// reason — для журнала и стенограммы, code — для панели (reset.button | panel | silence | replay).
+function newMeeting(reason, code) {
   pipeline.newMeeting();
   speakerNames.reset();
   history = [];
@@ -88,15 +91,15 @@ function newMeeting(reason) {
   const fresh = meeting.state !== "empty" && meeting.updatedAt > lastActivity;
   if (!fresh) meeting = new MeetingContext(join(ROOT, "meetings", stamp()));
   sendContext();
-  const path = transcript.start("Встреча");
+  const path = transcript.start(profile.lang === "en" ? "Meeting" : "Встреча");
   console.log(`[status] новая встреча (${reason}): ${path}`);
-  broadcast({ kind: "reset", text: `Новая встреча · ${reason}`, at: Date.now() });
+  broadcast({ kind: "reset", text: `Новая встреча · ${reason}`, reason: code, at: Date.now() });
 }
 // Звук пошёл после долгой тишины — значит, это уже другая встреча.
 const NEW_MEETING_AFTER_MS = 15 * 60_000;
 
 // Панель можно открыть и без плагина: http://127.0.0.1:8787/panel
-const STATIC = { "/panel": "panel.html", "/panel.js": "panel.js", "/panel.css": "panel.css" };
+const STATIC = { "/panel": "panel.html", "/panel.js": "panel.js", "/panel.css": "panel.css", "/i18n.js": "i18n.js" };
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css" };
 const http = createServer((req, res) => {
   if (!guard.hostOk(req.headers.host)) return res.writeHead(403).end(); // чужой Host — DNS rebinding
@@ -109,13 +112,17 @@ const http = createServer((req, res) => {
   }
   // Проверочная вкладка: играет запись вопросов (test_audio в профиле) — плагин слушает её как вкладку звонка.
   if (req.url === "/test") {
+    // Язык страницы — язык браузера (Accept-Language).
+    const ru = /^ru/i.test(req.headers["accept-language"] ?? "");
+    const L = (r, e) => (ru ? r : e);
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     return res.end(`<!doctype html><meta charset="utf-8"><title>copilot test</title>
-      <body style="font:16px system-ui;margin:40px"><h1>Проверка копилота</h1>
-      <p>1. Клик по иконке плагина на этой вкладке. 2. «Играть». В панели должны появиться реплики «Собеседник» и карточки.</p>
+      <body style="font:16px system-ui;margin:40px"><h1>${L("Проверка копилота", "Copilot check")}</h1>
+      <p>${L("1. Клик по иконке плагина на этой вкладке. 2. «Играть». В панели должны появиться реплики собеседника и карточки.",
+        "1. Click the extension icon on this tab. 2. Play. Lines from the other side and cards should show up in the panel.")}</p>
       ${profile.testAudio && existsSync(profile.testAudio)
-        ? `<audio id="a" src="/test.wav" controls></audio><br><br><button onclick="a.play()">Играть</button>`
-        : `<p><b>В профиле нет тестовой записи</b> (test_audio). Запиши вопросы голосом Mac: <code>say -v Milena -o q.aiff -f вопросы.txt && afconvert -f WAVE -d LEI16@16000 q.aiff q.wav</code></p>`}</body>`);
+        ? `<audio id="a" src="/test.wav" controls></audio><br><br><button onclick="a.play()">${L("Играть", "Play")}</button>`
+        : `<p><b>${L("В профиле нет тестовой записи", "The profile has no test recording")}</b> (test_audio). ${L("Запиши вопросы голосом Mac", "Record questions with the Mac voice")}: <code>say -v ${L("Milena", "Samantha")} -o q.aiff -f questions.txt && afconvert -f WAVE -d LEI16@16000 q.aiff q.wav</code></p>`}</body>`);
   }
   if (req.url === "/test.wav" && profile.testAudio && existsSync(profile.testAudio)) {
     res.writeHead(200, { "Content-Type": "audio/wav" });
@@ -167,7 +174,7 @@ const http = createServer((req, res) => {
     return;
   }
   if (req.url === "/new-meeting" && req.method === "POST") {
-    newMeeting("кнопка");
+    newMeeting("кнопка", "button");
     return res.writeHead(204).end();
   }
   // Журнал плагина: шаги и ошибки фона и звукового документа.
@@ -203,7 +210,7 @@ wss.on("connection", (ws, req) => {
     console.log(`[ui] панель подключилась (${req.headers.origin || "без origin"})`);
     ui.add(ws);
     ws.on("close", () => ui.delete(ws));
-    ws.send(JSON.stringify({ kind: "profile", owner: profile.name, agent: profile.agentName }));
+    ws.send(JSON.stringify({ kind: "profile", owner: profile.name, agent: profile.agentName, uiLanguage: profile.uiLanguage }));
     for (const ev of history) ws.send(JSON.stringify(ev));
     ws.on("message", (raw) => {
       let msg;
@@ -213,7 +220,7 @@ wss.on("connection", (ws, req) => {
         return;
       }
       if (msg.type === "followup") pipeline.onFollowUp(Number(msg.threadId), String(msg.text ?? "").slice(0, 2000));
-      if (msg.type === "new-meeting") newMeeting("кнопка в панели");
+      if (msg.type === "new-meeting") newMeeting("кнопка в панели", "panel");
       if (msg.type === "ask") pipeline.askExplicit({ lineId: Number(msg.lineId) || null, text: String(msg.text ?? "") });
       if (msg.type === "judge-mode") {
         settings.judgeMode = pipeline.setMode(msg.mode);
@@ -227,7 +234,7 @@ wss.on("connection", (ws, req) => {
           const r = meeting.add(String(msg.text ?? "").slice(0, 8000));
           console.log(`[status] контекст: ${r.kind} ${String(r.value).slice(0, 80)}`);
         } catch (e) {
-          ws.send(JSON.stringify({ kind: "error", text: `контекст: ${e.message}` }));
+          ws.send(JSON.stringify(ctxError(e)));
         }
         sendContext();
       }
@@ -235,7 +242,7 @@ wss.on("connection", (ws, req) => {
         try {
           meeting.remove(String(msg.list), Number(msg.index));
         } catch (e) {
-          ws.send(JSON.stringify({ kind: "error", text: `контекст: ${e.message}` }));
+          ws.send(JSON.stringify(ctxError(e)));
         }
         sendContext();
       }
@@ -244,7 +251,7 @@ wss.on("connection", (ws, req) => {
         console.log("[status] контекст встречи очищен");
         sendContext();
       }
-      if (msg.type === "context-warm") warmUp().catch((e) => ws.send(JSON.stringify({ kind: "error", text: `контекст: ${e.message}` })));
+      if (msg.type === "context-warm") warmUp().catch((e) => ws.send(JSON.stringify(ctxError(e))));
       if (msg.type === "mute") {
         live.muted = Boolean(msg.on);
         console.log(`[status] ${live.muted ? "пауза: звук в Deepgram не отправляется" : "пауза снята"}`);
@@ -263,7 +270,7 @@ wss.on("connection", (ws, req) => {
   ws.on("close", () => (audioClients -= 1));
   if (!env.DEEPGRAM_API_KEY) {
     // Без ключа — только проверка захвата: громкость по каналам раз в 2 с.
-    broadcast({ kind: "error", text: "Нет DEEPGRAM_API_KEY в .env — звук не распознаётся, показываю только громкость" });
+    broadcast({ kind: "error", code: "err.noDeepgram", text: "Нет DEEPGRAM_API_KEY в .env — звук не распознаётся, показываю только громкость" });
     const meter = audioMeter((text) => {
       console.log(text);
       broadcast({ kind: "status", text });
@@ -272,7 +279,7 @@ wss.on("connection", (ws, req) => {
     ws.on("close", () => meter.stop());
     return;
   }
-  if (!transcript.path || Date.now() - lastActivity > NEW_MEETING_AFTER_MS) newMeeting("звук после паузы больше 15 минут");
+  if (!transcript.path || Date.now() - lastActivity > NEW_MEETING_AFTER_MS) newMeeting("звук после паузы больше 15 минут", "silence");
   broadcast({ kind: "status", text: "слушаю вкладку и микрофон" });
   live.dg = "connecting";
   // Время Deepgram — секунды отправленного ему звука. Чтобы сверять с Meet по часам Mac, отмечаем,
@@ -348,7 +355,7 @@ async function startReplay() {
   replayStarted = true;
   const from = process.env.REPLAY_FROM || profile.replay?.from || "0:00";
   const to = process.env.REPLAY_TO || profile.replay?.to || "999:00";
-  newMeeting(`прогон записи, ${from}–${to}`);
+  newMeeting(`прогон записи, ${from}–${to}`, "replay");
   broadcast({ kind: "status", text: `прогон записи, ${from}–${to}` });
   for (const u of replayLines(from, to)) {
     pipeline.onUtterance(u);

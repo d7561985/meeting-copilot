@@ -111,8 +111,8 @@ h3 { font-size: 12px; font-weight: 600; color: var(--mute); margin: 18px 4px 6px
 .tbox summary::-webkit-details-marker { display: none; }
 .tbox summary span:first-child { margin-right: auto; }
 .tbox summary .muted { font-weight: 400; }
-.tbox summary::after { content: "развернуть"; font-weight: 400; color: var(--acc); }
-.tbox[open] summary::after { content: "свернуть"; }
+.tbox summary::after { content: var(--t-expand, "развернуть"); font-weight: 400; color: var(--acc); }
+.tbox[open] summary::after { content: var(--t-collapse, "свернуть"); }
 .lines { max-height: 50vh; overflow: auto; }
 .lines li { display: flex; gap: 6px; align-items: baseline; }
 .lines .who { font-weight: 600; flex: none; }

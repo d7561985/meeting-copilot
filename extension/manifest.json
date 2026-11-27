@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Meeting copilot",
-  "version": "0.7.0",
-  "description": "Слушает вкладку звонка и микрофон, показывает подсказки от локального сервера.",
+  "name": "__MSG_name__",
+  "version": "0.8.0",
+  "description": "__MSG_description__",
   "permissions": [
     "sidePanel",
     "tabCapture",
@@ -21,7 +21,7 @@
     "default_path": "panel.html"
   },
   "action": {
-    "default_title": "Copilot: слушать эту вкладку"
+    "default_title": "__MSG_actionTitle__"
   },
   "content_scripts": [
     {
@@ -33,5 +33,6 @@
       ],
       "run_at": "document_idle"
     }
-  ]
+  ],
+  "default_locale": "en"
 }

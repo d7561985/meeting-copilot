@@ -13,6 +13,8 @@ import { profile as P } from "./profile.js";
 import { run } from "./router.js";
 
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
+// Ошибка для панели: код переводит панель (i18n.js), текст — для журнала.
+const fail = (code, text, ...params) => Object.assign(new Error(text), { code, params });
 const WARM_SCHEMA = JSON.stringify({
   type: "object",
   properties: {
@@ -64,8 +66,8 @@ export class MeetingContext {
   addPath(raw) {
     const p = normalizePath(raw);
     const home = homedir();
-    if (p !== home && !p.startsWith(home + sep)) throw new Error("путь должен быть внутри домашней папки");
-    if (!existsSync(p)) throw new Error(`нет такого пути: ${p}`);
+    if (p !== home && !p.startsWith(home + sep)) throw fail("err.ctx.outsideHome", "путь должен быть внутри домашней папки");
+    if (!existsSync(p)) throw fail("err.ctx.noPath", `нет такого пути: ${p}`, p);
     if (!this.paths.includes(p)) this.paths.push(p);
     this.markChanged();
     return p;
@@ -74,7 +76,7 @@ export class MeetingContext {
   // Что угодно из поля «Добавить». Вид строки — формат, не смысл: ссылка, путь, всё остальное — заметка.
   add(raw) {
     const s = String(raw ?? "").trim();
-    if (!s) throw new Error("пусто");
+    if (!s) throw fail("err.ctx.empty", "пусто");
     const oneLine = !s.includes("\n");
     if (oneLine && /^https?:\/\/\S+$/i.test(s)) return { kind: "link", value: this.addLink(s) };
     if (oneLine && /^["'«]?(file:\/\/|~(\/|$)|\/)/i.test(s)) return { kind: "path", value: this.addPath(s) };
@@ -83,7 +85,7 @@ export class MeetingContext {
 
   addLink(raw) {
     const u = new URL(raw);
-    if (!["http:", "https:"].includes(u.protocol)) throw new Error("ссылка должна начинаться с http:// или https://");
+    if (!["http:", "https:"].includes(u.protocol)) throw fail("err.ctx.badLink", "ссылка должна начинаться с http:// или https://");
     if (!this.links.includes(u.href)) this.links.push(u.href);
     this.markChanged();
     return u.href;
@@ -99,7 +101,7 @@ export class MeetingContext {
   // Убрать пункт: kind — files | paths | links | notes, index — номер в списке.
   remove(kind, index) {
     const list = { files: this.files, paths: this.paths, links: this.links, notes: this.notes }[kind];
-    if (!list || !(index >= 0 && index < list.length)) throw new Error("такого пункта нет");
+    if (!list || !(index >= 0 && index < list.length)) throw fail("err.ctx.noItem", "такого пункта нет");
     list.splice(index, 1);
     this.markChanged();
     if (this.isEmpty()) this.state = "empty";
@@ -118,14 +120,15 @@ export class MeetingContext {
   // (в прогретой сессии они уже есть).
   brief({ always = false } = {}) {
     if (!always && this.state === "ready" && this.sessionId) return "";
+    const en = P.lang === "en";
     const items = [
-      ...this.files.map((f) => `- файл ${f.path}${f.text ? ` (текст: ${f.text})` : ""}`),
+      ...this.files.map((f) => `- ${en ? "file" : "файл"} ${f.path}${f.text ? ` (${en ? "text" : "текст"}: ${f.text})` : ""}`),
       ...this.paths.map((p) => `- ${p}`),
-      ...this.links.map((l) => `- ссылка ${l}`),
+      ...this.links.map((l) => `- ${en ? "link" : "ссылка"} ${l}`),
     ];
     return (
-      (items.length ? `Материалы встречи:\n${items.join("\n")}\n` : "") +
-      (this.notes.length ? `Что ${P.name} знает о встрече:\n${this.notes.map((n) => `- ${n}`).join("\n")}\n` : "")
+      (items.length ? `${en ? "Meeting materials" : "Материалы встречи"}:\n${items.join("\n")}\n` : "") +
+      (this.notes.length ? `${en ? `What ${P.name} knows about the meeting` : `Что ${P.name} знает о встрече`}:\n${this.notes.map((n) => `- ${n}`).join("\n")}\n` : "")
     );
   }
 
@@ -168,15 +171,29 @@ export class MeetingContext {
   // Карточки встречи для судьи: M1…Mn, в том же виде, что карточки банка.
   cards() {
     return Object.fromEntries(
-      this.questions.map((q, i) => [`M${i + 1}`, { judge: `${q.question} — ${q.answer}`, full: `Ответ: ${q.answer}\nИсточник: ${q.source}\n(карточка встречи, ${q.question})` }]),
+      this.questions.map((q, i) => [`M${i + 1}`, { judge: `${q.question} — ${q.answer}`, full: P.lang === "en"
+        ? `Answer: ${q.answer}\nSource: ${q.source}\n(meeting card, ${q.question})`
+        : `Ответ: ${q.answer}\nИсточник: ${q.source}\n(карточка встречи, ${q.question})` }]),
     );
   }
 
   async warmUp({ model = "sonnet" } = {}) {
-    if (this.isEmpty()) throw new Error("нечего готовить: добавь файл, ссылку, путь или заметку");
+    if (this.isEmpty()) throw fail("err.ctx.nothing", "нечего готовить: добавь файл, ссылку, путь или заметку");
     this.state = "warming";
     this.error = "";
-    const prompt =
+    const prompt = P.lang === "en"
+      ? `${P.name} (${P.role} at ${P.company}) is about to start a meeting. Prepare so you can answer questions to ${P.ge.him} instantly later.\n\n` +
+        `${this.brief({ always: true })}\n` +
+        `1. Read the meeting materials: files and folders — Read (decks and documents have a .txt text version), meeting links — WebFetch.\n` +
+        `2. Find related documents in the ${P.company} project (Grep/Glob) and read the relevant parts.\n` +
+        `3. If likely questions need an external fact (market, companies, technologies, prices) — WebSearch; answer from the search results, ` +
+        `pages can be opened only for the meeting's links. ` +
+        `Never put internal names, numbers or titles into a search query — public terms only.\n` +
+        `4. Return topic — what the meeting is about, two sentences; questions — up to 8 questions ${P.name} is most likely to be asked, ` +
+        `each with answer — a direct one- or two-sentence answer with a number if there is one, and source — a file path or a link; ` +
+        `unreadable — links and files that could not be opened.\n` +
+        `Only what is in the materials, project files and found pages. Make nothing up. Write in English.`
+      :
       `${P.name} (${P.role} ${P.company}) сейчас начнёт встречу. Подготовься, чтобы потом мгновенно отвечать на вопросы ${P.g.toHim}.\n\n` +
       `${this.brief({ always: true })}\n` +
       `1. Прочитай материалы встречи: файлы и папки — Read (у презентаций и документов есть текстовая версия .txt), ссылки встречи — WebFetch.\n` +

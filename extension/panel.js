@@ -5,7 +5,7 @@ const SERVER = "ws://127.0.0.1:8787/ui";
 const HTTP = "http://127.0.0.1:8787";
 const $ = (id) => document.getElementById(id);
 let ws = null;
-let AGENT = "Агент"; // имя агента из профиля — сервер присылает его первым при подключении
+let AGENT = LANG === "ru" ? "Агент" : "Agent"; // имя агента из профиля — сервер присылает его первым при подключении
 
 const state = {
   threads: new Map(), // id → {id, who, question, manual, cardId, card, decision, at, agent, chat[]}
@@ -37,7 +37,7 @@ function connect() {
 const send = (msg) => ws?.readyState === 1 && ws.send(JSON.stringify(msg));
 
 function setConn(on) {
-  $("conn").textContent = on ? "" : "сервер: нет связи";
+  $("conn").textContent = on ? "" : tr("conn.off");
   $("conn").classList.toggle("off", !on);
 }
 
@@ -48,13 +48,20 @@ function render(ev) {
     case "mode": return renderMode(ev.mode);
     case "context": return renderContext(ev);
     case "status": return;
-    case "error": addLine("!", ev.text, "err"); return flashHint(ev.text);
-    case "reset": resetView(); return addLine("—", ev.text, "sys");
+    case "error": addLine("!", errText(ev), "err"); return flashHint(errText(ev));
+    case "reset": resetView(); return addLine("—", ev.reason ? tr(`reset.${ev.reason}`) : ev.text, "sys");
     case "line": return onLine(ev);
     case "card": return onCard(ev);
     case "agent": return onAgent(ev);
     case "followup": return onFollowup(ev);
   }
+}
+
+// Ошибка от сервера: код — переводим, иначе текст как есть. Ошибки контекста — с приставкой «Контекст:».
+function errText(ev) {
+  if (!ev.code) return ev.text;
+  const msg = tr(ev.code, ...(ev.params ?? []));
+  return ev.code.startsWith("err.ctx") && ev.code !== "err.ctx" ? tr("err.ctx", msg) : msg;
 }
 
 // ---------- Элементы ----------
@@ -71,19 +78,19 @@ function parseAnswer(text = "") {
   const out = { answer: "", bullets: [], fact: "", source: "", warn: "" };
   const rest = [];
   const lines = text.split("\n").map((l) => l.replace(/\*\*/g, "").trim()).filter(Boolean);
-  const noBankAnswer = lines.some((l) => /^Ответа нет — твоя позиция/.test(l));
+  const noBankAnswer = lines.some((l) => /^(Ответа нет — твоя позиция|No answer — your position)/.test(l));
   for (const l of lines) {
     let m;
-    if ((m = l.match(/^-?\s*(?:Ответ|Сказать)[^:]{0,20}:\s*(.+)$/i)) && !out.answer) out.answer = m[1];
-    else if ((m = l.match(/^-?\s*Факт:\s*(.+)$/i))) out.fact = m[1];
-    else if ((m = l.match(/^-?\s*Источник:\s*(.+)$/i))) out.source = m[1];
+    if ((m = l.match(/^-?\s*(?:Ответ|Сказать|Answer|Say)[^:]{0,20}:\s*(.+)$/i)) && !out.answer) out.answer = m[1];
+    else if ((m = l.match(/^-?\s*(?:Факт|Fact):\s*(.+)$/i))) out.fact = m[1];
+    else if ((m = l.match(/^-?\s*(?:Источник|Source):\s*(.+)$/i))) out.source = m[1];
     else if ((m = l.match(/^-?\s*⚠\s*(.+)$/))) out.warn = m[1];
-    else if (/^-?\s*(Основания|Почему)[^:]*:?\s*$/i.test(l) || /^\(карточка встречи/.test(l) || /^Ответа нет/.test(l)) continue;
+    else if (/^-?\s*(Основания|Почему|Reasons|Why)[^:]*:?\s*$/i.test(l) || /^\((карточка встречи|meeting card)/.test(l) || /^(Ответа нет|No answer)/.test(l)) continue;
     else if ((m = l.match(/^(?:\d+[.)]|[-•])\s+(.+)$/))) out.bullets.push(m[1]);
     else rest.push(l);
   }
   if (noBankAnswer) {
-    out.answer = "В банке ответа нет — нужна твоя позиция";
+    out.answer = tr("noBank");
     out.bullets.unshift(...rest);
   } else {
     if (!out.answer) out.answer = rest.shift() ?? "";
@@ -93,14 +100,15 @@ function parseAnswer(text = "") {
 }
 
 function tagOf(t) {
-  if (t.cardId?.startsWith("M")) return { cls: "meet", text: `Встреча · ${t.cardId}` };
-  if (t.cardId) return { cls: "", text: `Банк · ${t.cardId.replace(/^A/, "А").replace(/^B/, "Б").replace(/^V/, "В")}` };
+  if (t.cardId?.startsWith("M")) return { cls: "meet", text: tr("tag.meeting", t.cardId) };
+  // Разделы банка А/Б/В — латиницей в id; в русской панели — кириллицей.
+  if (t.cardId) return { cls: "", text: tr("tag.bank", LANG === "ru" ? t.cardId.replace(/^A/, "А").replace(/^B/, "Б").replace(/^V/, "В") : t.cardId) };
   return { cls: "agent", text: AGENT };
 }
 
 const ago = (at) => {
   const s = Math.round((Date.now() - at) / 1000);
-  return s < 60 ? "сейчас" : `${Math.round(s / 60)} мин`;
+  return s < 60 ? tr("now") : tr("min", Math.round(s / 60));
 };
 
 // ---------- Ветки ----------
@@ -120,7 +128,7 @@ function onCard(ev) {
 function onAgent(ev) {
   const t = state.threads.get(ev.threadId);
   if (!t) return;
-  t.agent = { state: ev.state, text: ev.text ?? "", ms: ev.ms, model: ev.model };
+  t.agent = { state: ev.state, text: ev.code ? tr(ev.code, ...(ev.params ?? [])) : ev.text ?? "", ms: ev.ms, model: ev.model };
   if (ev.threadId === state.current) renderNow();
   renderEarlier();
 }
@@ -132,7 +140,7 @@ function onFollowup(ev) {
   else if (ev.state === "start") t.chat.push({ role: "agent", pending: true });
   else {
     const p = [...t.chat].reverse().find((c) => c.pending);
-    const text = ev.state === "done" ? `${ev.text}\n(${Math.round(ev.ms / 1000)} с)` : `Ошибка: ${ev.text}`;
+    const text = ev.state === "done" ? `${ev.text}\n(${tr("sec", Math.round(ev.ms / 1000))})` : `${tr("error")}${ev.text}`;
     if (p) Object.assign(p, { pending: false, text });
     else t.chat.push({ role: "agent", text });
   }
@@ -148,10 +156,10 @@ function renderNow({ keepInput = false } = {}) {
   box.replaceChildren();
 
   const from = el("div", "from");
-  from.append(el("b", null, t.who), document.createTextNode(t.manual ? " — вопрос вручную" : " спрашивает тебя"));
+  from.append(el("b", null, whoLabel(t.who)), document.createTextNode(t.manual ? tr("manualQ") : tr("asks")));
   const tag = tagOf(t);
   from.append(el("span", `tag ${tag.cls}`, tag.text));
-  if (t.decision?.ms) from.append(el("span", "ms", `${t.decision.ms} мс`));
+  if (t.decision?.ms) from.append(el("span", "ms", tr("ms", t.decision.ms)));
   box.append(from, el("p", "q", `«${t.question}»`));
 
   const agentDone = t.agent?.state === "done";
@@ -165,36 +173,36 @@ function renderNow({ keepInput = false } = {}) {
     }
     if (main.fact || main.source) {
       const f = el("div", "fact");
-      f.append(el("b", null, main.fact ? "Факт: " : "Источник: "), document.createTextNode(main.fact || main.source));
+      f.append(el("b", null, main.fact ? tr("fact") : tr("source")), document.createTextNode(main.fact || main.source));
       box.append(f);
     }
     if (main.warn) box.append(el("div", "warn", `⚠ ${main.warn}`));
   } else {
     const p = el("p", "a pending");
-    if (t.agent?.state === "skipped" || t.agent?.state === "error") p.textContent = `${AGENT} не ответил: ${t.agent.text}`;
-    else p.append(typing(), document.createTextNode(`${AGENT} ищет ответ…`));
+    if (t.agent?.state === "skipped" || t.agent?.state === "error") p.textContent = tr("agent.failed", AGENT, t.agent.text);
+    else p.append(typing(), document.createTextNode(tr("agent.searching", AGENT)));
     box.append(p);
   }
 
   // Карточка есть, а агент тоже работал (явный вопрос) — его ответ отдельным блоком.
   if (t.card && t.agent) {
     const a = el("div", "agent-box");
-    const lbl = el("span", "lbl", t.agent.state === "done" ? `${AGENT} · ${Math.round(t.agent.ms / 1000)} с` : AGENT);
+    const lbl = el("span", "lbl", t.agent.state === "done" ? `${AGENT} · ${tr("sec", Math.round(t.agent.ms / 1000))}` : AGENT);
     const txt = el("div", "txt");
-    if (t.agent.state === "start") txt.append(typing(), document.createTextNode("ищет…"));
+    if (t.agent.state === "start") txt.append(typing(), document.createTextNode(tr("agent.busy")));
     else txt.textContent = t.agent.text;
     a.append(lbl, txt);
     box.append(a);
   } else if (agentDone && !t.card) {
     box.querySelector(".from .ms")?.remove();
-    box.querySelector(".from").append(el("span", "ms", `${Math.round(t.agent.ms / 1000)} с`));
+    box.querySelector(".from").append(el("span", "ms", tr("sec", Math.round(t.agent.ms / 1000))));
   }
 
   if (t.chat.length) {
     const chat = el("div", "chat");
     for (const c of t.chat) {
       const m = el("div", `msg ${c.role}`);
-      if (c.pending) m.append(typing(), document.createTextNode("думает…"));
+      if (c.pending) m.append(typing(), document.createTextNode(tr("thinking")));
       else m.textContent = c.text;
       chat.append(m);
     }
@@ -203,10 +211,10 @@ function renderNow({ keepInput = false } = {}) {
 
   const form = el("form", "ask");
   const input = el("input");
-  input.placeholder = `Уточнить у ${AGENT}…`;
-  input.setAttribute("aria-label", "Уточнить по этому вопросу");
+  input.placeholder = tr("followup.ph", AGENT);
+  input.setAttribute("aria-label", tr("followup.aria"));
   input.value = draft;
-  const btn = el("button", "btn primary", "Спросить");
+  const btn = el("button", "btn primary", tr("ask"));
   form.append(input, btn);
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -270,20 +278,20 @@ function resetView() {
 
 // ---------- Стенограмма ----------
 function onLine(ev) {
-  if (ev.channel !== 0) state.lastThem = { who: ev.who, at: Date.now() };
-  addLine(ev.who, ev.text, ev.channel === 0 ? "me" : "", ev.id);
+  if (ev.channel !== 0) state.lastThem = { who: whoLabel(ev.who), at: Date.now() };
+  addLine(whoLabel(ev.who), ev.text, ev.channel === 0 ? "me" : "", ev.id);
 }
 
 function addLine(who, text, cls, lineId) {
   const li = el("li", cls);
-  if (cls === "sys" || cls === "err") li.textContent = `${who === "!" ? "Ошибка: " : ""}${text}`;
+  if (cls === "sys" || cls === "err") li.textContent = `${who === "!" ? tr("error") : ""}${text}`;
   else {
     li.append(el("span", "who", `${who}:`), el("span", "txt", text));
     if (lineId) {
       // Любую реплику — и свою тоже — можно отправить агенту.
       const b = el("button", "to-agent", "↗");
-      b.title = `Спросить агента ${AGENT} об этой реплике`;
-      b.setAttribute("aria-label", "Спросить агента об этой реплике");
+      b.title = tr("line.toAgent", AGENT);
+      b.setAttribute("aria-label", tr("line.toAgent.aria"));
       b.addEventListener("click", () => {
         send({ type: "ask", lineId });
         b.disabled = true;
@@ -307,15 +315,15 @@ function renderLive(ev) {
   const listening = ev.listening;
   const st = !listening ? "off" : ev.muted ? "paused" : ev.dg !== "open" ? "connecting" : ev.dgActive ? "active" : "idle";
   $("live").className = `live ${st}`;
-  $("liveText").textContent = { off: "Не слушаю", paused: "Пауза", connecting: "Подключаюсь…", active: "Слушаю", idle: "Слушаю" }[st];
+  $("liveText").textContent = tr(`live.${st}`);
   const fresh = Date.now() - state.lastThem.at < 4000;
-  $("liveWho").textContent = st === "active" && fresh ? ` · ${state.lastThem.who} говорит` : st === "idle" ? " · тишина" : "";
+  $("liveWho").textContent = st === "active" && fresh ? tr("live.speaking", state.lastThem.who) : st === "idle" ? tr("live.silence") : "";
   const m = $("mute");
   m.setAttribute("aria-pressed", String(ev.muted));
-  m.setAttribute("aria-label", ev.muted ? "Снять паузу" : "Пауза");
-  m.title = ev.muted ? "Снять паузу — снова слушать" : "Пауза: звук не уходит в Deepgram и не оплачивается";
+  m.setAttribute("aria-label", ev.muted ? tr("unmute") : tr("mute"));
+  m.title = ev.muted ? tr("unmute.title") : tr("mute.title");
   m.disabled = !listening && !ev.muted;
-  if (listening && ev.captions === false) showHint("Имена: включи субтитры в Meet (клавиша c) — их видишь только ты");
+  if (listening && ev.captions === false) showHint(tr("captions"));
   else if (!hintTimer) hideHint();
 }
 $("mute").addEventListener("click", () => send({ type: "mute", on: !state.muted }));
@@ -349,35 +357,40 @@ $("newMeeting").addEventListener("click", (e) => {
   const b = e.currentTarget;
   if (!armed) {
     b.classList.add("armed");
-    b.setAttribute("aria-label", "Нажми ещё раз — новая встреча");
-    flashHint("Нажми «+» ещё раз — начнётся новая встреча: новая стенограмма, чистый контекст разговора");
+    b.setAttribute("aria-label", tr("new.again"));
+    flashHint(tr("new.hint"));
     armed = setTimeout(() => {
       armed = null;
       b.classList.remove("armed");
-      b.setAttribute("aria-label", "Новая встреча");
+      b.setAttribute("aria-label", tr("new"));
     }, 3000);
     return;
   }
   clearTimeout(armed);
   armed = null;
   b.classList.remove("armed");
-  b.setAttribute("aria-label", "Новая встреча");
+  b.setAttribute("aria-label", tr("new"));
   hideHint();
   send({ type: "new-meeting" });
 });
 
 // ---------- Спросить агента своим текстом ----------
 function applyProfile(ev) {
+  // ui_language из профиля сменил язык панели — перезагрузка: сервер пришлёт встречу заново.
+  if (setUiOverride(ev.uiLanguage)) return location.reload();
   AGENT = ev.agent || AGENT;
-  $("askInput").placeholder = `Спросить ${AGENT}…`;
-  $("askInput").setAttribute("aria-label", `Вопрос агенту ${AGENT}`);
+  setAskPlaceholder(AGENT);
   if ($("now").classList.contains("empty")) showEmpty();
+}
+function setAskPlaceholder(name) {
+  $("askInput").placeholder = tr("ask.ph", name);
+  $("askInput").setAttribute("aria-label", tr("ask.aria", name));
 }
 function showEmpty() {
   $("now").className = "now empty";
   $("now").replaceChildren(
-    el("p", "a", "Жду вопрос тебе"),
-    el("p", "q", `Как только собеседник спросит тебя, здесь крупно появится ответ. Свой вопрос — в поле «${$("askInput").placeholder.replace("…", "")}» внизу.`),
+    el("p", "a", tr("empty.a")),
+    el("p", "q", tr("empty.q", $("askInput").placeholder.replace("…", ""))),
   );
 }
 
@@ -392,25 +405,17 @@ $("askForm").addEventListener("submit", (e) => {
 // ---------- Контекст встречи ----------
 function renderContext(c) {
   const short = c.topic.length > 46 ? `${c.topic.slice(0, 46)}…` : c.topic;
-  const label = {
-    empty: "Контекст: добавить материалы",
-    added: "Контекст: добавлено — подготовь",
-    warming: "Контекст: агент читает материалы…",
-    ready: `Контекст: ${short || "готов"} · ${c.questions.length} карточек`,
-    error: "Контекст: ошибка — открой",
-  }[c.state];
-  $("ctxLabel").textContent = label;
+  $("ctxLabel").textContent =
+    c.state === "ready" ? tr("ctx.label.ready", short || tr("ctx.label.readyNoTopic"), c.questions.length) : tr(`ctx.label.${c.state}`);
   $("ctxDot").className = `dot ${c.state}`;
-  $("ctxState").textContent = {
-    empty: "пусто", added: "добавлено — нажми «Подготовить»", warming: "агент читает материалы…",
-    ready: `готов за ${Math.round(c.warmMs / 1000)} с`, error: `ошибка: ${c.error}`,
-  }[c.state];
+  $("ctxState").textContent =
+    c.state === "ready" ? tr("ctx.state.ready", Math.round(c.warmMs / 1000)) : c.state === "error" ? tr("ctx.state.error", c.error) : tr(`ctx.state.${c.state}`);
   // Плашка на каждый пункт контекста: файл, путь, ссылка, заметка — с крестиком «убрать».
   const chip = (list, i, icon, text, full) => {
     const li = el("li", null);
     li.title = full ?? text;
     const x = el("button", "chip-x", "✕");
-    x.setAttribute("aria-label", `Убрать: ${text}`);
+    x.setAttribute("aria-label", tr("ctx.remove", text));
     x.addEventListener("click", () => send({ type: "context-remove", list, index: i }));
     li.append(el("span", "chip-t", `${icon} ${text}`), x);
     return li;
@@ -423,9 +428,9 @@ function renderContext(c) {
     ...(c.notes ?? []).map((n, i) => chip("notes", i, "📝", cut(n.replace(/\s+/g, " ")), n)),
   );
   $("ctxUnreadable").hidden = !c.unreadable?.length;
-  $("ctxUnreadable").textContent = c.unreadable?.length ? `Не открылось: ${c.unreadable.join(", ")} — залей файлом` : "";
+  $("ctxUnreadable").textContent = c.unreadable?.length ? tr("ctx.unreadable", c.unreadable.join(", ")) : "";
   $("warm").disabled = c.state === "warming" || c.state === "empty";
-  $("warm").textContent = c.state === "warming" ? "Готовлю…" : c.state === "ready" ? "Подготовить заново" : "Подготовить";
+  $("warm").textContent = c.state === "warming" ? tr("warm.busy") : c.state === "ready" ? tr("warm.again") : tr("warm");
   $("ctxReady").hidden = c.state !== "ready";
   $("ctxTopic").textContent = c.topic;
   $("ctxQuestions").replaceChildren(
@@ -449,7 +454,7 @@ document.addEventListener("keydown", (e) => e.key === "Escape" && !sheet.hidden 
 async function upload(files) {
   for (const f of files) {
     const r = await fetch(`${HTTP}/context/file?name=${encodeURIComponent(f.name)}`, { method: "POST", body: f }).catch((e) => ({ ok: false, statusText: e.message }));
-    if (!r.ok) flashHint(`Файл ${f.name} не добавлен: ${r.status ?? ""} ${r.statusText ?? ""}`);
+    if (!r.ok) flashHint(tr("file.fail", f.name, `${r.status ?? ""} ${r.statusText ?? ""}`));
   }
 }
 const drop = $("drop");
@@ -481,4 +486,10 @@ $("ctxClear").addEventListener("click", () => send({ type: "context-clear" }));
 // «Раньше на встрече»: время «N мин» обновляем раз в полминуты.
 setInterval(() => state.order.length > 1 && renderEarlier(), 30_000);
 
+// Начальный вид на языке панели — до связи с сервером.
+applyI18n();
+setAskPlaceholder(tr("agent"));
+showEmpty();
+setConn(false);
+$("ctxLabel").textContent = tr("ctx.label.empty");
 connect();

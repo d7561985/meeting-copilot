@@ -7,64 +7,61 @@
   <link rel="stylesheet" href="panel.css">
 </head>
 <body>
-  <!-- Вариант A «Тихий фокус»: один текущий ответ крупно, остальное ниже и спокойнее. -->
+  <!-- Вариант A «Тихий фокус»: один текущий ответ крупно, остальное ниже и спокойнее. Тексты — из i18n.js. -->
   <header class="top">
     <span id="live" class="live off" role="status">
       <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-      <span id="liveText">Не слушаю</span><span id="liveWho" class="who-live"></span>
+      <span id="liveText" data-i18n="live.off">Не слушаю</span><span id="liveWho" class="who-live"></span>
     </span>
-    <button id="mute" class="icon-btn" aria-label="Пауза" title="Пауза: звук не уходит в Deepgram и не оплачивается">
+    <button id="mute" class="icon-btn" data-i18n-aria="mute" data-i18n-title="mute.title">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="3" width="3" height="10" rx="1"/><rect x="9" y="3" width="3" height="10" rx="1"/></svg>
     </button>
-    <button id="newMeeting" class="icon-btn" aria-label="Новая встреча" title="Новая встреча: новая стенограмма и чистый контекст">
+    <button id="newMeeting" class="icon-btn" data-i18n-aria="new" data-i18n-title="new.title">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
     </button>
   </header>
   <p id="hint" class="hint-line" hidden></p>
 
-  <div class="seg" role="radiogroup" aria-label="Кого судить автоматически">
-    <button role="radio" data-mode="manual" aria-checked="false" title="Судья молчит: только «↗» и «Спросить»">Вручную</button>
-    <button role="radio" data-mode="others" aria-checked="true" title="Судья разбирает реплики собеседников">Собеседники</button>
-    <button role="radio" data-mode="all" aria-checked="false" title="Судья разбирает и твои реплики">Все</button>
+  <div class="seg" role="radiogroup" data-i18n-aria="seg">
+    <button role="radio" data-mode="manual" aria-checked="false" data-i18n="mode.manual" data-i18n-title="mode.manual.title">Вручную</button>
+    <button role="radio" data-mode="others" aria-checked="true" data-i18n="mode.others" data-i18n-title="mode.others.title">Собеседники</button>
+    <button role="radio" data-mode="all" aria-checked="false" data-i18n="mode.all" data-i18n-title="mode.all.title">Все</button>
   </div>
 
   <main class="scroll" id="scroll">
-    <article id="now" class="now empty">
-      <p class="a">Жду вопрос тебе</p>
-      <p class="q">Как только собеседник спросит тебя, здесь крупно появится ответ. Свой вопрос — в поле «Спросить агента» внизу.</p>
-    </article>
-    <button id="toLatest" class="to-latest" hidden>Новый вопрос — показать ↓</button>
+    <article id="now" class="now empty"></article>
+    <button id="toLatest" class="to-latest" hidden data-i18n="toLatest">Новый вопрос — показать ↓</button>
 
     <section id="earlierBox" hidden>
-      <h3>Раньше на встрече <span id="earlierCount"></span></h3>
+      <h3><span data-i18n="earlier">Раньше на встрече</span> <span id="earlierCount"></span></h3>
       <div id="earlier" class="list"></div>
     </section>
 
     <details id="transcriptBox" class="tbox">
-      <summary><span>Стенограмма</span><span class="muted" id="lineCount">0</span></summary>
+      <summary><span data-i18n="transcript">Стенограмма</span><span class="muted" id="lineCount">0</span></summary>
       <ol id="log" class="list lines"></ol>
     </details>
   </main>
 
   <!-- Контекст встречи: выезжает снизу по кнопке в подвале. -->
-  <section id="ctxSheet" class="sheet" hidden aria-label="Контекст встречи">
+  <section id="ctxSheet" class="sheet" hidden data-i18n-aria="ctx">
     <div class="sheet-head">
-      <b>Контекст встречи</b><span id="ctxState" class="muted"></span>
-      <button id="ctxClose" class="icon-btn" aria-label="Закрыть">✕</button>
+      <b data-i18n="ctx">Контекст встречи</b><span id="ctxState" class="muted"></span>
+      <button id="ctxClose" class="icon-btn" data-i18n-aria="close">✕</button>
     </div>
-    <div id="drop" class="drop" tabindex="0" role="button" aria-label="Добавить файлы контекста">
-      Перетащи любые файлы — презентацию, PDF, документ, картинку — или <u>выбери</u>
+    <div id="drop" class="drop" tabindex="0" role="button" data-i18n-aria="drop.aria">
+      <span data-i18n-html="drop"></span>
       <input id="fileInput" type="file" multiple hidden>
     </div>
     <form id="addForm" class="add-form">
-      <textarea id="addInput" rows="2" placeholder="Ссылка, путь к папке или файлу — или просто текст: о чём встреча, кто будет, цифры" aria-label="Добавить в контекст: ссылку, путь или текст"></textarea>
-      <button class="btn">Добавить</button>
+      <textarea id="addInput" rows="2" data-i18n-ph="add.ph" data-i18n-aria="add.aria"></textarea>
+      <button class="btn" data-i18n="add">Добавить</button>
     </form>
     <ul id="ctxItems" class="chips"></ul>
     <p id="ctxUnreadable" class="hint-line" hidden></p>
     <div class="sheet-actions">
-      <button id="warm" class="btn primary">Подготовить</button>
-      <button id="ctxClear" class="link">очистить</button>
+      <button id="warm" class="btn primary" data-i18n="warm">Подготовить</button>
+      <button id="ctxClear" class="link" data-i18n="clear">очистить</button>
     </div>
     <div id="ctxReady" hidden>
       <p id="ctxTopic" class="topic"></p>
@@ -73,14 +70,15 @@
   </section>
 
   <form id="askForm" class="askbar">
-    <input id="askInput" placeholder="Спросить агента…" aria-label="Вопрос агенту">
-    <button class="btn primary">Спросить</button>
+    <input id="askInput">
+    <button class="btn primary" data-i18n="ask">Спросить</button>
   </form>
   <footer class="foot">
-    <button id="ctxOpen" class="ctx-btn"><span id="ctxDot" class="dot"></span><span id="ctxLabel">Контекст: пусто</span></button>
-    <span id="conn" class="conn off">нет связи</span>
-    <a class="dl" href="http://127.0.0.1:8787/transcript" download>скачать .md</a>
+    <button id="ctxOpen" class="ctx-btn"><span id="ctxDot" class="dot"></span><span id="ctxLabel"></span></button>
+    <span id="conn" class="conn off"></span>
+    <a class="dl" href="http://127.0.0.1:8787/transcript" download data-i18n="download">скачать .md</a>
   </footer>
+  <script src="i18n.js"></script>
   <script src="panel.js"></script>
 </body>
 </html>

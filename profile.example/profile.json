@@ -1,4 +1,5 @@
 {
+  "language": "ru",
   "owner": {
     "name": "Анна",
     "name_gen": "Анны",
@@ -9,8 +10,23 @@
     "company": "Acme"
   },
   "participants": "Анна — CTO Acme. Её реплики помечены «Я». Остальные — коллеги и заказчик.",
-  "agent": { "name": "Acme", "dir": "~/projects/acme", "max_auto_per_meeting": 12 },
-  "keyterms": ["Анна", "Пётр", "Ольга", "Acme", "Rocket", "QA", "бэкенд", "фронтенд"],
+  "agent": {
+    "name": "Acme",
+    "dir": "~/projects/acme",
+    "max_auto_per_meeting": 12
+  },
+  "keyterms": [
+    "Анна",
+    "Пётр",
+    "Ольга",
+    "Acme",
+    "Rocket",
+    "QA",
+    "бэкенд",
+    "фронтенд"
+  ],
   "cards": "cards.json",
-  "replay": { "file": "replay-sample.txt" }
+  "replay": {
+    "file": "replay-sample.txt"
+  }
 }

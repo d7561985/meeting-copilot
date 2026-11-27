@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="ru">
-<head><meta charset="utf-8"><title>Copilot: микрофон</title>
+<html>
+<head><meta charset="utf-8"><title>Copilot</title>
 <style>body{font:15px/1.5 system-ui,sans-serif;max-width:520px;margin:48px auto;padding:0 16px}button{font:inherit;padding:8px 14px}</style></head>
 <body>
-  <h1>Доступ к микрофону</h1>
-  <p>Copilot слушает микрофон, чтобы отличать твою речь от речи собеседников. Звук уходит только на локальный сервер на этом компьютере, оттуда — в Deepgram.</p>
-  <button id="go">Разрешить микрофон</button>
+  <h1 data-msg="micHeading"></h1>
+  <p data-msg="micText"></p>
+  <button id="go" data-msg="micButton"></button>
   <p id="out"></p>
   <script src="mic.js"></script>
 </body></html>

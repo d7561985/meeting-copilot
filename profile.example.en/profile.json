@@ -1,0 +1,9 @@
+{
+  "language": "en",
+  "owner": { "name": "Anna", "gender": "f", "role": "CTO", "company": "Acme" },
+  "participants": "Anna is CTO at Acme. Her lines are marked \"Me\". Everyone else is a colleague or the client.",
+  "agent": { "name": "Acme", "dir": "~/projects/acme", "max_auto_per_meeting": 12 },
+  "keyterms": ["Anna", "Peter", "Olga", "Acme", "Rocket", "QA", "backend", "frontend"],
+  "cards": "cards.json",
+  "replay": { "file": "replay-sample.txt" }
+}

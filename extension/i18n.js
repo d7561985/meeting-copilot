@@ -1,0 +1,156 @@
+// Язык панели: ui_language из профиля, иначе язык браузера (в плагине — язык интерфейса Chrome).
+// Русский — если язык русский, иначе английский. Тексты от агента и карточки банка не переводим:
+// они на языке профиля.
+const DICT = {
+  ru: {
+    "live.off": "Не слушаю", "live.paused": "Пауза", "live.connecting": "Подключаюсь…", "live.active": "Слушаю", "live.idle": "Слушаю",
+    "live.speaking": " · {0} говорит", "live.silence": " · тишина",
+    "mute": "Пауза", "mute.title": "Пауза: звук не уходит в Deepgram и не оплачивается",
+    "unmute": "Снять паузу", "unmute.title": "Снять паузу — снова слушать",
+    "new": "Новая встреча", "new.title": "Новая встреча: новая стенограмма и чистый контекст",
+    "new.again": "Нажми ещё раз — новая встреча",
+    "new.hint": "Нажми «+» ещё раз — начнётся новая встреча: новая стенограмма, чистый контекст разговора",
+    "seg": "Кого судить автоматически",
+    "mode.manual": "Вручную", "mode.manual.title": "Судья молчит: только «↗» и «Спросить»",
+    "mode.others": "Собеседники", "mode.others.title": "Судья разбирает реплики собеседников",
+    "mode.all": "Все", "mode.all.title": "Судья разбирает и твои реплики",
+    "empty.a": "Жду вопрос тебе",
+    "empty.q": "Как только собеседник спросит тебя, здесь крупно появится ответ. Свой вопрос — в поле «{0}» внизу.",
+    "toLatest": "Новый вопрос — показать ↓", "earlier": "Раньше на встрече", "transcript": "Стенограмма",
+    "expand": "развернуть", "collapse": "свернуть",
+    "ctx": "Контекст встречи", "close": "Закрыть",
+    "drop": "Перетащи любые файлы — презентацию, PDF, документ, картинку — или <u>выбери</u>", "drop.aria": "Добавить файлы контекста",
+    "add.ph": "Ссылка, путь к папке или файлу — или просто текст: о чём встреча, кто будет, цифры",
+    "add.aria": "Добавить в контекст: ссылку, путь или текст", "add": "Добавить",
+    "warm": "Подготовить", "warm.again": "Подготовить заново", "warm.busy": "Готовлю…", "clear": "очистить",
+    "ask.ph": "Спросить {0}…", "ask.aria": "Вопрос агенту {0}", "ask": "Спросить", "agent": "агента",
+    "conn.off": "сервер: нет связи", "download": "скачать .md",
+    "ctx.label.empty": "Контекст: добавить материалы", "ctx.label.added": "Контекст: добавлено — подготовь",
+    "ctx.label.warming": "Контекст: агент читает материалы…", "ctx.label.ready": "Контекст: {0} · {1} карточек",
+    "ctx.label.readyNoTopic": "готов", "ctx.label.error": "Контекст: ошибка — открой",
+    "ctx.state.empty": "пусто", "ctx.state.added": "добавлено — нажми «Подготовить»", "ctx.state.warming": "агент читает материалы…",
+    "ctx.state.ready": "готов за {0} с", "ctx.state.error": "ошибка: {0}",
+    "ctx.remove": "Убрать: {0}", "ctx.unreadable": "Не открылось: {0} — залей файлом",
+    "file.fail": "Файл {0} не добавлен: {1}",
+    "asks": " спрашивает тебя", "manualQ": " — вопрос вручную",
+    "tag.meeting": "Встреча · {0}", "tag.bank": "Банк · {0}",
+    "ms": "{0} мс", "sec": "{0} с", "now": "сейчас", "min": "{0} мин",
+    "fact": "Факт: ", "source": "Источник: ",
+    "noBank": "В банке ответа нет — нужна твоя позиция",
+    "agent.failed": "{0} не ответил: {1}", "agent.searching": "{0} ищет ответ…", "agent.busy": "ищет…", "thinking": "думает…",
+    "error": "Ошибка: ", "followup.ph": "Уточнить у {0}…", "followup.aria": "Уточнить по этому вопросу",
+    "line.toAgent": "Спросить агента {0} об этой реплике", "line.toAgent.aria": "Спросить агента об этой реплике",
+    "me": "Я", "meManual": "Я (вручную)", "speaker": "Собеседник", "speakerN": "Собеседник {0}",
+    "captions": "Имена: включи субтитры в Meet (клавиша c) — их видишь только ты",
+    "reset.button": "Новая встреча · кнопка", "reset.panel": "Новая встреча · кнопка в панели",
+    "reset.silence": "Новая встреча · звук после паузы больше 15 минут", "reset.replay": "Новая встреча · прогон записи",
+    "skip.limit": "лимит {0} вопросов агенту за встречу", "skip.newer": "пришёл вопрос новее", "skip.newMeeting": "новая встреча",
+    "err.ctx": "Контекст: {0}", "err.ctx.empty": "пусто", "err.ctx.badLink": "ссылка должна начинаться с http:// или https://",
+    "err.ctx.noItem": "такого пункта нет", "err.ctx.outsideHome": "путь должен быть внутри домашней папки",
+    "err.ctx.noPath": "нет такого пути: {0}", "err.ctx.nothing": "нечего готовить: добавь файл, ссылку, путь или заметку",
+    "err.noThread": "Уточнение: ветка не найдена — возможно, началась новая встреча",
+    "err.noDeepgram": "Нет DEEPGRAM_API_KEY в .env — звук не распознаётся, показываю только громкость",
+  },
+  en: {
+    "live.off": "Not listening", "live.paused": "Paused", "live.connecting": "Connecting…", "live.active": "Listening", "live.idle": "Listening",
+    "live.speaking": " · {0} is speaking", "live.silence": " · silence",
+    "mute": "Pause", "mute.title": "Pause: audio is not sent to Deepgram and not billed",
+    "unmute": "Resume", "unmute.title": "Resume listening",
+    "new": "New meeting", "new.title": "New meeting: new transcript and clean context",
+    "new.again": "Press again for a new meeting",
+    "new.hint": "Press «+» again to start a new meeting: new transcript, clean conversation context",
+    "seg": "Who the judge checks",
+    "mode.manual": "Manual", "mode.manual.title": "The judge is silent: only «↗» and Ask",
+    "mode.others": "Others", "mode.others.title": "The judge checks the others' lines",
+    "mode.all": "All", "mode.all.title": "The judge checks your lines too",
+    "empty.a": "Waiting for a question to you",
+    "empty.q": "As soon as someone asks you, the answer shows up here in large type. Your own question goes into «{0}» below.",
+    "toLatest": "New question — show ↓", "earlier": "Earlier in the meeting", "transcript": "Transcript",
+    "expand": "expand", "collapse": "collapse",
+    "ctx": "Meeting context", "close": "Close",
+    "drop": "Drop any files — a deck, PDF, document, image — or <u>choose</u>", "drop.aria": "Add context files",
+    "add.ph": "A link, a path to a folder or file — or just text: what the meeting is about, who's coming, numbers",
+    "add.aria": "Add to context: a link, a path or text", "add": "Add",
+    "warm": "Prepare", "warm.again": "Prepare again", "warm.busy": "Preparing…", "clear": "clear",
+    "ask.ph": "Ask {0}…", "ask.aria": "Question to the agent {0}", "ask": "Ask", "agent": "the agent",
+    "conn.off": "server: offline", "download": "download .md",
+    "ctx.label.empty": "Context: add materials", "ctx.label.added": "Context: added — prepare",
+    "ctx.label.warming": "Context: the agent is reading…", "ctx.label.ready": "Context: {0} · {1} cards",
+    "ctx.label.readyNoTopic": "ready", "ctx.label.error": "Context: error — open",
+    "ctx.state.empty": "empty", "ctx.state.added": "added — press Prepare", "ctx.state.warming": "the agent is reading the materials…",
+    "ctx.state.ready": "ready in {0} s", "ctx.state.error": "error: {0}",
+    "ctx.remove": "Remove: {0}", "ctx.unreadable": "Could not open: {0} — upload as a file",
+    "file.fail": "File {0} not added: {1}",
+    "asks": " asks you", "manualQ": " — asked manually",
+    "tag.meeting": "Meeting · {0}", "tag.bank": "Bank · {0}",
+    "ms": "{0} ms", "sec": "{0} s", "now": "now", "min": "{0} min",
+    "fact": "Fact: ", "source": "Source: ",
+    "noBank": "No answer in the bank — your position is needed",
+    "agent.failed": "{0} did not answer: {1}", "agent.searching": "{0} is looking for an answer…", "agent.busy": "searching…", "thinking": "thinking…",
+    "error": "Error: ", "followup.ph": "Ask {0} more…", "followup.aria": "Follow up on this question",
+    "line.toAgent": "Ask the agent {0} about this line", "line.toAgent.aria": "Ask the agent about this line",
+    "me": "Me", "meManual": "Me (manual)", "speaker": "Speaker", "speakerN": "Speaker {0}",
+    "captions": "Names: turn on captions in Meet (key c) — only you see them",
+    "reset.button": "New meeting · button", "reset.panel": "New meeting · panel button",
+    "reset.silence": "New meeting · audio after more than 15 minutes of silence", "reset.replay": "New meeting · transcript replay",
+    "skip.limit": "limit of {0} agent questions per meeting", "skip.newer": "a newer question came in", "skip.newMeeting": "new meeting",
+    "err.ctx": "Context: {0}", "err.ctx.empty": "nothing to add", "err.ctx.badLink": "a link must start with http:// or https://",
+    "err.ctx.noItem": "no such item", "err.ctx.outsideHome": "the path must be inside your home folder",
+    "err.ctx.noPath": "no such path: {0}", "err.ctx.nothing": "nothing to prepare: add a file, link, path or note",
+    "err.noThread": "Follow-up: thread not found — a new meeting may have started",
+    "err.noDeepgram": "No DEEPGRAM_API_KEY in .env — audio is not transcribed, showing levels only",
+  },
+};
+
+const pick = (lang) => (String(lang || "").toLowerCase().startsWith("ru") ? "ru" : "en");
+const UI_KEY = "copilot.uiLang"; // ui_language из профиля, запомненный в браузере
+const saved = () => {
+  try {
+    return localStorage.getItem(UI_KEY);
+  } catch {
+    return null;
+  }
+};
+let LANG = pick(saved() || globalThis.chrome?.i18n?.getUILanguage?.() || navigator.language);
+
+function tr(key, ...args) {
+  const s = DICT[LANG][key] ?? DICT.ru[key] ?? key;
+  return s.replace(/\{(\d)\}/g, (_, i) => args[i] ?? "");
+}
+
+// Статичный текст страницы: data-i18n — текст, data-i18n-html — разметка из словаря,
+// data-i18n-ph / -title / -aria — подсказки.
+function applyI18n(root = document) {
+  document.documentElement.lang = LANG;
+  for (const e of root.querySelectorAll("[data-i18n]")) e.textContent = tr(e.dataset.i18n);
+  for (const e of root.querySelectorAll("[data-i18n-html]")) e.innerHTML = tr(e.dataset.i18nHtml); // только строки словаря
+  for (const e of root.querySelectorAll("[data-i18n-ph]")) e.placeholder = tr(e.dataset.i18nPh);
+  for (const e of root.querySelectorAll("[data-i18n-title]")) e.title = tr(e.dataset.i18nTitle);
+  for (const e of root.querySelectorAll("[data-i18n-aria]")) e.setAttribute("aria-label", tr(e.dataset.i18nAria));
+  document.documentElement.style.setProperty("--t-expand", JSON.stringify(tr("expand")));
+  document.documentElement.style.setProperty("--t-collapse", JSON.stringify(tr("collapse")));
+}
+
+// ui_language из профиля (null — по браузеру). Запоминаем в браузере; true — язык сменился, панель перезагрузить.
+// Не вышло запомнить — false: иначе перезагрузка повторялась бы по кругу.
+function setUiOverride(lang) {
+  const want = lang ? pick(lang) : null;
+  if (want === saved()) return false;
+  try {
+    if (want) localStorage.setItem(UI_KEY, want);
+    else localStorage.removeItem(UI_KEY);
+  } catch {
+    return false;
+  }
+  return pick(want || globalThis.chrome?.i18n?.getUILanguage?.() || navigator.language) !== LANG;
+}
+
+// Подпись говорящего от сервера — на языке профиля («Я», «Собеседник 2», «Me», «Speaker 2») — на язык панели.
+function whoLabel(who) {
+  let m;
+  if (/^(Я|Me)$/.test(who)) return tr("me");
+  if (/^(Я \(вручную\)|Me \(manual\))$/.test(who)) return tr("meManual");
+  if ((m = who.match(/^(?:Собеседник|Speaker) (\d+)$/))) return tr("speakerN", m[1]);
+  if (/^(Собеседник|Speaker)$/.test(who)) return tr("speaker");
+  return who;
+}

@@ -5,6 +5,10 @@ import { join } from "node:path";
 import { profile as P } from "./profile.js";
 
 const AGENT = P.agentName;
+const EN = P.lang === "en";
+const T = EN
+  ? { toMe: "→ question to you", card: "card", noCard: "no card", on: "on", s: "s", ms: "ms", ask: "I ask" }
+  : { toMe: "→ вопрос тебе", card: "карточка", noCard: "карточки нет", on: "на", s: "с", ms: "мс", ask: "Я уточняю у" };
 
 const pad = (n) => String(n).padStart(2, "0");
 const clock = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -31,16 +35,16 @@ export class Transcript {
     if (ev.kind === "line") this.write(`[${t}] **${ev.who}:** ${ev.text}\n\n`);
     if (ev.kind === "card") {
       const d = ev.decision;
-      this.write(`> → вопрос тебе (${d.scores.toMe.toFixed(2)}, ${d.judge} ${d.ms} мс) · ${ev.cardId ? `карточка ${ev.cardId}` : "карточки нет"}\n\n`);
+      this.write(`> ${T.toMe} (${d.scores.toMe.toFixed(2)}, ${d.judge} ${d.ms} ${T.ms}) · ${ev.cardId ? `${T.card} ${ev.cardId}` : T.noCard}\n\n`);
       if (ev.card) this.write(ev.card.full.split("\n").map((l) => `> ${l}`).join("\n") + "\n\n");
     }
     if (ev.kind === "agent" && ev.state === "done") {
-      this.write(`> **${AGENT}** (${ev.model}, ${Math.round(ev.ms / 1000)} с) на «${ev.question}»:\n${ev.text.split("\n").map((l) => `> ${l}`).join("\n")}\n\n`);
+      this.write(`> **${AGENT}** (${ev.model}, ${Math.round(ev.ms / 1000)} ${T.s}) ${T.on} «${ev.question}»:\n${ev.text.split("\n").map((l) => `> ${l}`).join("\n")}\n\n`);
     }
     if (ev.kind === "agent" && (ev.state === "skipped" || ev.state === "error")) this.write(`> ${AGENT}: ${ev.text}\n\n`);
-    if (ev.kind === "followup" && ev.role === "me") this.write(`> [${t}] **Я уточняю у ${AGENT}:** ${ev.text}\n\n`);
+    if (ev.kind === "followup" && ev.role === "me") this.write(`> [${t}] **${T.ask} ${AGENT}:** ${ev.text}\n\n`);
     if (ev.kind === "followup" && ev.role === "agent" && ev.state === "done") {
-      this.write(`> **${AGENT}** (${Math.round(ev.ms / 1000)} с):\n${ev.text.split("\n").map((l) => `> ${l}`).join("\n")}\n\n`);
+      this.write(`> **${AGENT}** (${Math.round(ev.ms / 1000)} ${T.s}):\n${ev.text.split("\n").map((l) => `> ${l}`).join("\n")}\n\n`);
     }
   }
 

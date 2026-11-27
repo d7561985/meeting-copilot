@@ -1,0 +1,10 @@
+{
+ "A1": {
+  "judge": "«When is the release?» — Rocket 1.0 ships on March 15, beta from February 1.",
+  "full": "Answer: Rocket 1.0 ships on March 15.\nWhy: beta from February 1; feature freeze on March 1; two weeks for fixes.\nFact: release plan — docs/release-plan.md"
+ },
+ "A2": {
+  "judge": "«How many people do we need?» — The current team of 6 is enough, no hiring.",
+  "full": "Answer: The current team of 6 is enough.\nWhy: 4 developers and 2 QA cover the plan; 80% load.\nFact: docs/team.md"
+ }
+}

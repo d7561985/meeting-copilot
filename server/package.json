@@ -5,7 +5,7 @@
   "scripts": {
     "start": "node index.js",
     "replay": "node replay.js",
-    "test": "COPILOT_PROFILE=profile.example node --test"
+    "test": "COPILOT_PROFILE=profile.example node --test server.test.js && COPILOT_PROFILE=profile.example.en node --test en.test.js"
   },
   "dependencies": {
     "ws": "8.23.0"

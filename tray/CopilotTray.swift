@@ -3,6 +3,10 @@
 // Сборка и установка — tray/install.sh.
 import AppKit
 
+// Язык меню — язык системы: русский или английский.
+let RU = Locale.preferredLanguages.first?.lowercased().hasPrefix("ru") ?? false
+func L(_ ru: String, _ en: String) -> String { RU ? ru : en }
+
 let serverLabel = "local.meeting-copilot.server"
 let uid = getuid()
 let serverPlist = NSHomeDirectory() + "/Library/LaunchAgents/\(serverLabel).plist"
@@ -30,13 +34,13 @@ enum ServerState {
 
     var text: String {
         switch self {
-        case .listening: return "Слушает звонок"
+        case .listening: return L("Слушает звонок", "Listening to a call")
         case .running(let h):
-            let dg = h.deepgram == true ? "Deepgram ✓" : "нет ключа Deepgram"
-            let ts = h.typesafe == true ? "Jev ✓" : "судья Haiku"
-            return "Работает · \(dg) · \(ts)"
-        case .starting: return "Запускается или упал — см. журнал"
-        case .stopped: return "Остановлен"
+            let dg = h.deepgram == true ? "Deepgram ✓" : L("нет ключа Deepgram", "no Deepgram key")
+            let ts = h.typesafe == true ? "Jev ✓" : L("судья Haiku", "Haiku judge")
+            return L("Работает", "Running") + " · \(dg) · \(ts)"
+        case .starting: return L("Запускается или упал — см. журнал", "Starting or crashed — see the log")
+        case .stopped: return L("Остановлен", "Stopped")
         }
     }
 }
@@ -58,9 +62,9 @@ func serverLoaded() -> Bool { launchctl(["print", "gui/\(uid)/\(serverLabel)"]) 
 final class TrayApp: NSObject, NSApplicationDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let statusLine = NSMenuItem(title: "…", action: nil, keyEquivalent: "")
-    let startItem = NSMenuItem(title: "Запустить сервер", action: #selector(start), keyEquivalent: "")
-    let stopItem = NSMenuItem(title: "Остановить сервер", action: #selector(stop), keyEquivalent: "")
-    let restartItem = NSMenuItem(title: "Перезапустить сервер", action: #selector(restart), keyEquivalent: "r")
+    let startItem = NSMenuItem(title: L("Запустить сервер", "Start server"), action: #selector(start), keyEquivalent: "")
+    let stopItem = NSMenuItem(title: L("Остановить сервер", "Stop server"), action: #selector(stop), keyEquivalent: "")
+    let restartItem = NSMenuItem(title: L("Перезапустить сервер", "Restart server"), action: #selector(restart), keyEquivalent: "r")
     var timer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -74,12 +78,12 @@ final class TrayApp: NSObject, NSApplicationDelegate {
             menu.addItem(i)
         }
         menu.addItem(.separator())
-        menu.addItem(action("Новая встреча", #selector(newMeeting), "n"))
-        menu.addItem(action("Открыть панель", #selector(openPanel), "p"))
-        menu.addItem(action("Стенограммы", #selector(openTranscripts), "t"))
-        menu.addItem(action("Журнал сервера", #selector(openLog), "l"))
+        menu.addItem(action(L("Новая встреча", "New meeting"), #selector(newMeeting), "n"))
+        menu.addItem(action(L("Открыть панель", "Open panel"), #selector(openPanel), "p"))
+        menu.addItem(action(L("Стенограммы", "Transcripts"), #selector(openTranscripts), "t"))
+        menu.addItem(action(L("Журнал сервера", "Server log"), #selector(openLog), "l"))
         menu.addItem(.separator())
-        menu.addItem(action("Убрать значок", #selector(quit), "q"))
+        menu.addItem(action(L("Убрать значок", "Quit icon"), #selector(quit), "q"))
         item.menu = menu
         render(.starting)
         refresh()
@@ -169,7 +173,7 @@ final class TrayApp: NSObject, NSApplicationDelegate {
         req.timeoutInterval = 2
         URLSession.shared.dataTask(with: req) { _, resp, _ in
             let ok = (resp as? HTTPURLResponse)?.statusCode == 204
-            DispatchQueue.main.async { self.statusLine.title = ok ? "Новая встреча начата" : "Сервер не ответил" }
+            DispatchQueue.main.async { self.statusLine.title = ok ? L("Новая встреча начата", "New meeting started") : L("Сервер не ответил", "Server did not respond") }
         }.resume()
     }
 

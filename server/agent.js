@@ -8,7 +8,8 @@ import { profile as P } from "./profile.js";
 import { run } from "./router.js";
 
 export const AGENT_DIR = P.agentDir;
-const PROMPT = readFileSync(new URL("./agent-prompt.md", import.meta.url), "utf-8")
+const EN = P.lang === "en";
+const PROMPT = readFileSync(new URL(EN ? "./agent-prompt.en.md" : "./agent-prompt.md", import.meta.url), "utf-8")
   .replaceAll("{{name_dat}}", P.nameDat)
   .replaceAll("{{role}}", P.role);
 // Права агента. У него закрытые файлы и чужой текст на входе (реплики собеседников, страницы), поэтому:
@@ -34,14 +35,14 @@ let waiting = null; // пока агент занят, ждёт только с�
 
 export function resetSession() {
   used = 0;
-  waiting?.resolve({ skipped: "новая встреча" });
+  waiting?.resolve({ skipped: "новая встреча", code: "skip.newMeeting" });
   waiting = null;
 }
 
 export async function askAgent(args) {
-  if (used >= MAX_PER_SESSION) return { skipped: `лимит ${MAX_PER_SESSION} вопросов агенту за встречу` };
+  if (used >= MAX_PER_SESSION) return { skipped: `лимит ${MAX_PER_SESSION} вопросов агенту за встречу`, code: "skip.limit", params: [MAX_PER_SESSION] };
   if (busy) {
-    waiting?.resolve({ skipped: "пришёл вопрос новее" });
+    waiting?.resolve({ skipped: "пришёл вопрос новее", code: "skip.newer" });
     return new Promise((resolve) => (waiting = { args, resolve }));
   }
   busy = true;
@@ -70,10 +71,22 @@ async function ask({ question, speaker, context, model = "sonnet", extra = [], b
 // карточка из банка) — начинаем новую с вопросом и карточкой в начале.
 export async function followUp({ sessionId, question, speaker, cardText, answer, text, model = "sonnet", extra = [], dirs = [], brief = "", domains = [] }) {
   if (sessionId) {
-    const prompt = `${P.name} уточняет по этому же вопросу: «${text}»\nОтветь так же коротко (до 80 слов), с источником: путь к файлу или ссылка.`;
+    const prompt = EN
+      ? `${P.name} follows up on the same question: «${text}»\nAnswer just as briefly (up to 80 words), with a source: a file path or a link.`
+      : `${P.name} уточняет по этому же вопросу: «${text}»\nОтветь так же коротко (до 80 слов), с источником: путь к файлу или ссылка.`;
     return claude(["--model", model, "--resume", sessionId, ...dirs], prompt, model, domains);
   }
-  const prompt =
+  const prompt = EN
+    ? `Live call hint mode. ${P.name} (${P.role}) was asked a question and is following up.\n\n` +
+      `Question (${speaker}): «${question}»\n` +
+      (cardText ? `Hint from the card bank:\n${cardText}\n` : "") +
+      (answer ? `Your previous answer:\n${answer}\n` : "") +
+      (brief ? `\n${brief}` : "") +
+      `\n${P.name}'s follow-up: «${text}»\n\n` +
+      `Search precisely (Grep/Glob, then Read the relevant part); nothing in the project and materials — WebSearch, ` +
+      `with no internal names or numbers in the query. Answer in English, up to 80 words, with a source: a file path or a link. ` +
+      `Found nothing anywhere — «Not found: <what>».`
+    :
     `Режим подсказки на живом звонке. ${P.nameDat} (${P.role}) задали вопрос, и ${P.g.he} уточняет.\n\n` +
     `Вопрос (${speaker}): «${question}»\n` +
     (cardText ? `Подсказка из банка карточек:\n${cardText}\n` : "") +

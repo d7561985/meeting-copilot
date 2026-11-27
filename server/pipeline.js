@@ -58,7 +58,7 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
     try {
       const r = await ag.auto({ question: line.text, speaker: line.who, context, model: d.agentModel, extra: extra(), brief: brief(), domains: domains() });
       if (m !== meeting) return;
-      if (r.skipped) return broadcast({ kind: "agent", threadId, state: "skipped", question: line.text, text: r.skipped });
+      if (r.skipped) return broadcast({ kind: "agent", threadId, state: "skipped", question: line.text, text: r.skipped, code: r.code, params: r.params });
       thread.answer = r.text;
       thread.sessionId = r.sessionId;
       log(`[${P.agentName} ${r.model} ${r.ms} мс, ходов ${r.turns}] ${r.text.slice(0, 80)}`);
@@ -71,7 +71,7 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
   return {
     // name — имя из субтитров Meet, если сервер его сопоставил; иначе номер голоса Deepgram.
     onUtterance({ channel, speaker, text, name }) {
-      const who = channel === CHANNEL_ME ? "Я" : name || (speaker != null ? `Собеседник ${speaker + 1}` : "Собеседник");
+      const who = channel === CHANNEL_ME ? W.me : name || (speaker != null ? `${W.speaker} ${speaker + 1}` : W.speaker);
       const line = { id: nextLine++, channel, who, text, at: Date.now() };
       lines.push(line);
       log(`${who}: ${text}`);
@@ -88,7 +88,7 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
     // Уточнение владельца из панели по ветке threadId.
     async onFollowUp(threadId, text) {
       const t = threads.get(threadId);
-      if (!t || !text?.trim()) return broadcast({ kind: "error", text: "уточнение: ветка не найдена — возможно, началась новая встреча" });
+      if (!t || !text?.trim()) return broadcast({ kind: "error", code: "err.noThread", text: "уточнение: ветка не найдена — возможно, началась новая встреча" });
       const m = meeting;
       broadcast({ kind: "followup", threadId, role: "me", text, at: Date.now() });
       broadcast({ kind: "followup", threadId, role: "agent", state: "start" });
@@ -123,7 +123,7 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
       const src = idx >= 0 ? lines[idx] : null;
       const question = (src?.text ?? text ?? "").trim().slice(0, 2000);
       if (!question) return;
-      const who = src ? src.who : "Я (вручную)";
+      const who = src ? src.who : W.manual;
       const context = (idx >= 0 ? lines.slice(Math.max(0, idx - CONTEXT_LINES), idx) : lines.slice(-CONTEXT_LINES)).map(fmt);
       let cardId = null;
       let ms = 0;
@@ -166,3 +166,5 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
 }
 
 const fmt = (l) => `${l.who}: ${l.text}`;
+// Подписи говорящих — на языке профиля: так их видят судья, агент и стенограмма; панель переводит сама.
+const W = P.lang === "en" ? { me: "Me", speaker: "Speaker", manual: "Me (manual)" } : { me: "Я", speaker: "Собеседник", manual: "Я (вручную)" };
