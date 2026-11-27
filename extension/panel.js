@@ -328,15 +328,22 @@ function makeNameable(span, speaker) {
   span.classList.add("nameable");
   span.title = tr("rename.title");
   span.tabIndex = 0;
+  let editing = false; // поле стоит после подписи, а не внутри — помним, что оно уже открыто
   const edit = () => {
-    if (span.querySelector("input")) return;
+    if (editing) return;
+    editing = true;
     const input = el("input", "rename");
     input.placeholder = tr("rename.ph");
     input.setAttribute("list", "peopleList");
     input.setAttribute("aria-label", tr("rename.ph"));
+    // Один раз: Enter убирает поле, а уход фокуса при удалении снова зовёт done — второй вызов пропускаем.
+    let finished = false;
     const done = (ok) => {
+      if (finished) return;
+      finished = true;
       const name = input.value.trim();
       input.remove();
+      editing = false;
       if (ok && name) send({ type: "name-speaker", speaker, name });
     };
     input.addEventListener("keydown", (e) => {
