@@ -68,7 +68,8 @@
   function participants() {
     const names = new Set();
     for (const el of document.querySelectorAll("[data-participant-id]")) {
-      const n = (el.innerText || "").split("\n").map((s) => s.trim()).find((s) => s.length >= 2 && s.length <= 40);
+      // Строчные латинские слова — подписи иконок («frame person»), а не имена.
+      const n = (el.innerText || "").split("\n").map((s) => s.trim()).find((s) => s.length >= 2 && s.length <= 40 && !/^[a-z_]+( [a-z_]+)*$/.test(s));
       if (n) names.add(n);
     }
     return [...names].slice(0, 30);

@@ -48,6 +48,7 @@ export const profile = {
     ? { he: "она", his: "её", him: "ей", toHim: "к ней", self: "сама", must: "она должна" }
     : { he: "он", his: "его", him: "ему", toHim: "к нему", self: "сам", must: "он должен" },
   ge: she ? { he: "she", his: "her", him: "her" } : { he: "he", his: "his", him: "him" },
+  meetNames: (o.meet_names ?? []).map(String), // как владелец подписан в Meet — это не собеседник
   role: need(o.role, "owner.role"),
   company: need(o.company, "owner.company"),
   participants:

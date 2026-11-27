@@ -33,6 +33,9 @@ let busy = false;
 let used = 0;
 let waiting = null; // пока агент занят, ждёт только самый свежий вопрос; прежний ожидающий отменяется
 
+// Сколько автоматических вопросов агенту осталось на эту встречу.
+export const remaining = () => MAX_PER_SESSION - used;
+
 export function resetSession() {
   used = 0;
   waiting?.resolve({ skipped: "новая встреча", code: "skip.newMeeting" });

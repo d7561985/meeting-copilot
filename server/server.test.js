@@ -71,7 +71,7 @@ test("Deepgram: адрес с двумя каналами, русским+анг
 
 test("Jev: четыре вопроса, карточки — варианты выбора, контекст 6 строк", () => {
   const body = buildJevRequest({ context: "abcdefgh".split(""), last: "Собеседник 1: Сколько часов?", cards: { A4: { judge: "часы фронта", full: "…" } } });
-  assert.deepEqual(Object.keys(body.questions), ["to_me", "card", "card_fits", "complexity"]);
+  assert.deepEqual(Object.keys(body.questions), ["to_me", "card", "card_fits", "kind", "complexity"]);
   assert.deepEqual(body.questions.card.criteria, { A4: "часы фронта" });
   assert.equal(body.state["разговор"].length, 6);
 });
@@ -245,7 +245,7 @@ test("профиль: имя владельца в падежах и роде �
 
 test("без банка карточек судья спрашивает только «мне ли» и сложность", () => {
   const body = buildJevRequest({ context: [], last: "Собеседник 1: Когда релиз?", cards: {} });
-  assert.deepEqual(Object.keys(body.questions), ["to_me", "complexity"]);
+  assert.deepEqual(Object.keys(body.questions), ["to_me", "kind", "complexity"]);
   assert.equal(body.state["карточки"], undefined);
   assert.equal(decide({ toMe: 0.9, cardId: null, cardP: 0, fits: 0, complexity: 1 }).route, "agent");
 });
@@ -438,4 +438,25 @@ test("качество распознавания: эконом — один я�
   assert.equal(new URL(deepgramUrl({ quality: "нет такого" })).searchParams.get("language"), "multi", "неизвестное — как лучшее");
   assert.ok(QUALITY.eco.usdPerHour < QUALITY.best.usdPerHour);
   for (const p of [eco, best]) assert.deepEqual([p.get("channels"), p.get("multichannel"), p.get("mip_opt_out")], ["2", "true", "true"]);
+});
+
+test("агенту — только если нужен факт: «покажи экран» к тебе, но не вопрос агенту; лимит — одна подсказка", async () => {
+  assert.equal(decide({ toMe: 0.9, cardId: null, cardP: 0, fits: 0, complexity: 1, needsFact: 0.2 }).route, "none");
+  assert.equal(decide({ toMe: 0.9, cardId: null, cardP: 0, fits: 0, complexity: 1, needsFact: 0.8 }).route, "agent");
+  assert.equal(decide({ toMe: 0.9, cardId: null, cardP: 0, fits: 0, complexity: 1 }).route, "agent", "без ответа о факте (Haiku) — как раньше");
+  const { createPipeline } = await import("./pipeline.js");
+  const events = [];
+  const judge = async () => ({ route: "agent", cardId: null, flagged: true, judge: "stub", ms: 1, scores: { toMe: 1, needsFact: 1 } });
+  const p = createPipeline({ cards: {}, broadcast: (e) => events.push(e), log: () => {}, judge, agent: { remaining: () => 0 }, mode: "others" });
+  for (const text of ["Сколько стоит?", "А сроки?", "А люди?"]) p.onUtterance({ channel: 1, speaker: 0, text });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(events.filter((e) => e.kind === "card").length, 0, "без вопросов агенту карточки «не ответил» не плодим");
+  assert.equal(events.filter((e) => e.code === "skip.limitReached").length, 1, "подсказка — одна");
+});
+
+test("плитки Meet: подписи иконок и сам владелец — не участники", async () => {
+  const { cleanName } = await import("./router.js");
+  for (const junk of ["frame person", "more_vert", "keep"]) assert.equal(cleanName(junk), "", junk);
+  assert.equal(cleanName("Alessia Zaurrini"), "Alessia Zaurrini");
+  assert.equal(cleanName("Ольга"), "Ольга");
 });

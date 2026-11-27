@@ -5,7 +5,7 @@
 // Кто говорит: «я» — канал микрофона; собеседник — имя из субтитров Meet, иначе имя, которое владелец дал
 // голосу Deepgram («Собеседник 2» → «Валера»), иначе единственный ожидаемый участник встречи, иначе номер голоса.
 // Кому: адресат каждой реплики — Jev выбирает из участников и «всем»; собеседник один — без вызова.
-import { askAgent, askNow, followUp, resetSession } from "./agent.js";
+import { askAgent, askNow, followUp, remaining, resetSession } from "./agent.js";
 import { profile as P } from "./profile.js";
 import { CHANNEL_ME, CHANNEL_THEM } from "./deepgram.js";
 import { CONTEXT_LINES, EVERYONE, cleanName, guessSpeakers, judgeAddressee, judgeHaiku, judgeJev } from "./router.js";
@@ -29,7 +29,8 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
   const brief = () => getMeeting().brief?.() ?? "";
   const domains = () => getMeeting().webDomains?.() ?? [];
   // agent — подмена вызовов агента в тестах; по умолчанию — настоящий Claude Code.
-  const ag = { auto: askAgent, now: askNow, followUp, ...agent };
+  const ag = { auto: askAgent, now: askNow, followUp, remaining, ...agent };
+  let limitShown = false; // «вопросы агенту кончились» — одной подсказкой за встречу, а не карточкой на каждую реплику
   let lines = [];
   let shownAt = new Map(); // id карточки → время показа
   let threads = new Map(); // id ветки → {question, who, context, cardId, answer, sessionId}
@@ -124,8 +125,15 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
       return broadcast({ kind: "error", text: `судья: ${e.message}` });
     }
     if (m !== meeting) return;
-    log(`[${d.judge} ${d.ms} мс] ${d.route}${d.cardId ? " " + d.cardId : ""} ← ${line.who}: ${line.text.slice(0, 80)}`);
+    const fact = d.scores?.needsFact != null && d.flagged && !d.cardId ? ` (факт ${d.scores.needsFact.toFixed(2)})` : "";
+    log(`[${d.judge} ${d.ms} мс] ${d.route}${d.cardId ? " " + d.cardId : ""}${fact} ← ${line.who}: ${line.text.slice(0, 80)}`);
     if (d.route === "none") return;
+    // Автоматические вопросы агенту кончились — не плодим карточки «не ответил»: одна подсказка, дальше — «↗» вручную.
+    if (d.route === "agent" && ag.remaining && ag.remaining() <= 0) {
+      if (!limitShown) broadcast({ kind: "error", code: "skip.limitReached", params: [P.maxAuto], text: `лимит ${P.maxAuto} автоматических вопросов агенту за встречу — дальше «↗» вручную` });
+      limitShown = true;
+      return;
+    }
     if (d.cardId) {
       if (Date.now() - (shownAt.get(d.cardId) ?? -Infinity) < SAME_CARD_PAUSE_MS) return log(`  ${d.cardId} уже показана — повтор пропущен`);
       shownAt.set(d.cardId, Date.now());
@@ -260,6 +268,7 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
       lines = [];
       aliases = new Map();
       guesses = new Map();
+      limitShown = false;
       sinceGuess = 0;
       shownAt = new Map();
       threads = new Map();

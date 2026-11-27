@@ -6,6 +6,9 @@ import { profile as P } from "./profile.js";
 
 export const THRESHOLD = 0.5; // порог проверен на записи встречи; на живых встречах не подбираем
 export const CONTEXT_LINES = 6;
+// Порог «агенту нужен факт» (вероятность вида «факт»). 27.11: встреча с Alessia — 14 реплик «тебе» без карточки,
+// у отсеянных факт ≤ 0,26, настоящий вопрос — 0,88; встреча 23.11 — нужные вопросы на границе 0,49, отсюда 0,4.
+export const FACT_THRESHOLD = 0.4;
 
 // Формулировки судьи — с именем из профиля, на языке профиля. Точность Jev мерили на русских — меняешь смысл,
 // перемерь; английские не мерили.
@@ -47,12 +50,26 @@ const K = EN
       toMe: `The last line is a question or request to ${P.name} that ${P.ge.he} must answer now`,
       card: "Which card in «cards» directly answers the last line",
       fits: "At least one card in «cards» directly answers the last line",
+      kind: "What kind of line is the last line",
+      kinds: {
+        fact: `Asks for a fact, number, deadline, name, decision or status that has to be looked up in the project, or asks to show a specific document, plan or figures — ${P.name} may not remember it offhand`,
+        opinion: `Asks for ${P.name}'s opinion, assessment, idea or advice — the answer is in ${P.ge.his} head, nothing to look up`,
+        action: `Asks ${P.name} to do something without a specific document: share the screen, send later, have a look, comment later`,
+        talk: "Not a question to answer: a story, agreement, joke, thinking aloud, a clarification in passing or asking to repeat",
+      },
       hard: "How hard is it to answer the last line" }
   : { who: "участники", topic: "тема встречи", talk: "разговор", last: "последняя реплика", cards: "карточки",
       mine: `${P.nameDat} сейчас нужна справка по последней реплике (своей)`,
       toMe: `Последняя реплика — вопрос или просьба к ${P.nameDat}, на которую ${P.g.must} ответить сейчас`,
       card: "Какая карточка из «карточки» прямо отвечает на последнюю реплику",
       fits: "Хотя бы одна карточка из «карточки» прямо отвечает на последнюю реплику",
+      kind: "Что это за реплика",
+      kinds: {
+        fact: `Спрашивает факт, число, срок, имя, решение или статус, который надо найти в проекте, или просит показать конкретный документ, план, цифры — ${P.name} может не помнить их наизусть`,
+        opinion: `Спрашивает мнение, оценку, идею или совет ${P.nameGen} — ответ у ${P.g.his === "её" ? "неё" : "него"} в голове, искать нечего`,
+        action: `Просит ${P.nameAcc} что-то сделать без конкретного документа: расшарить экран, прислать позже, посмотреть, прокомментировать потом`,
+        talk: "Не вопрос, на который надо отвечать: рассказ, согласие, шутка, мысль вслух, уточнение по ходу или переспрос",
+      },
       hard: "Насколько сложно ответить на последнюю реплику" };
 
 // Банк карточек необязателен: без него судья решает только «мне ли» и сложность, всё — агенту.
@@ -83,6 +100,8 @@ export function buildJevRequest({ context, last, cards, topic = "", mine = false
             card_fits: { type: "noul", instructions: K.fits },
           }
         : {}),
+      // Нужен ли агент: «покажи экран», «я?», «окей» — к тебе, но фактов из проекта не требуют. Агенту — только fact.
+      kind: { type: "choice", instructions: K.kind, criteria: K.kinds },
       complexity: { type: "score", instructions: K.hard, criteria: COMPLEXITY },
     },
   };
@@ -132,8 +151,10 @@ export async function extractPeople(notes) {
 export function cleanName(raw) {
   const n = String(raw ?? "").replace(/[\u0000-\u001f\u007f*|`[\]<>#_~]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
   const low = n.toLowerCase();
-  if (!n || [P.name, "я", "me", "you", "вы", "всем", "everyone"].some((x) => x.toLowerCase() === low)) return "";
+  if (!n || [P.name, ...P.meetNames, "я", "me", "you", "вы", "всем", "everyone"].some((x) => x.toLowerCase() === low)) return "";
   if (/^(собеседник|speaker)( \d+)?$/i.test(n)) return "";
+  // Подписи иконок из разметки Meet («frame person», «more_vert») — строчные латинские слова, не имена.
+  if (/^[a-z_]+( [a-z_]+)*$/.test(n)) return "";
   return n;
 }
 
@@ -185,18 +206,19 @@ export async function makeTitle(text) {
   return t.slice(0, 80);
 }
 
-// Решение из ответов судьи. route: none | card | agent.
-export function decide({ toMe, cardId, cardP, fits, complexity }) {
+// Решение из ответов судьи. route: none | card | agent. Агенту — только если для ответа нужен факт из проекта
+// (needsFact; у Haiku его нет — считаем, что нужен): «покажи экран» и «я?» не тратят вопросы агента.
+export function decide({ toMe, cardId, cardP, fits, complexity, needsFact = 1 }) {
   const flagged = toMe >= THRESHOLD;
   const card = flagged && fits >= THRESHOLD && cardP >= THRESHOLD ? cardId : null;
   const level = Math.round(complexity ?? 1);
   return {
     flagged,
     cardId: card,
-    route: !flagged ? "none" : card ? "card" : "agent",
+    route: !flagged ? "none" : card ? "card" : needsFact >= FACT_THRESHOLD ? "agent" : "none",
     complexity: level,
     agentModel: level <= 0 ? "haiku" : "sonnet",
-    scores: { toMe, fits, cardP, complexity, cardChoice: cardId }, // выбор карточки до порога «мне ли» — для явных вопросов
+    scores: { toMe, fits, cardP, complexity, needsFact, cardChoice: cardId }, // выбор карточки до порога «мне ли» — для явных вопросов
   };
 }
 
@@ -217,6 +239,7 @@ export async function judgeJev({ key, context, last, cards, topic, mine }) {
       cardP: a.card?.probabilities?.[cardId] ?? 0,
       fits: a.card_fits?.noul ?? 0,
       complexity: a.complexity.score,
+      needsFact: a.kind ? (a.kind.probabilities?.fact ?? (a.kind.choice === "fact" ? 1 : 0)) : 1,
     }),
     judge: "jev",
     ms: Math.round(performance.now() - t0),

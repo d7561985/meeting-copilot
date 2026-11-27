@@ -56,6 +56,7 @@ cp -r profile.example.en profile
 | `language` | `en` or `ru` — prompts, agent answers, transcripts. By default the system language |
 | `ui_language` | Panel language instead of the browser's. Optional |
 | `owner.name` | Your name. For `ru` also `name_gen`, `name_dat`, `name_acc` — the Russian cases: «Анна», «Анны», «Анне», «Анну» |
+| `owner.meet_names` | How you appear in Google Meet — that name never becomes "another participant". Optional |
 | `owner.gender` | `m` or `f` — for «он должен / она должна», «его / её» |
 | `owner.role`, `owner.company` | Role and company: «CTO», «Acme» |
 | `participants` | Who is usually in your meetings — a sentence or two for the judge. Optional |
@@ -104,7 +105,7 @@ You need macOS, Chrome, Node.js 20+, [Claude Code](https://claude.com/claude-cod
 
 - **Deepgram** — your key. Best ≈ $1.09 per hour of a call: 2 channels × (Nova-3 multilingual $0.0058 + keyterm hints $0.0013 + diarization $0.0020 per minute); Economy ≈ $0.58: 2 × Nova-3 monolingual $0.0048. deepgram.com/pricing, promo prices with no end date, November 2026. Call audio leaves your Mac; `mip_opt_out=true` — Deepgram does not train on it.
 - **Jev (TypeSafe)** — your key. About $0.10–0.15 per hour: only input tokens are billed. Utterances and the answer bank leave your Mac.
-- **Claude** — subscription only: `claude -p` without `--bare`, no API key. The agent gets at most 12 automatic questions per meeting, one at a time; only the latest waiting question is kept. Small Haiku calls: people from your notes, speaker names every few lines, the meeting title. One longer run per real meeting for `after_meeting`.
+- **Claude** — subscription only: `claude -p` without `--bare`, no API key. Only lines that need a fact from the project go to the agent: in the same request the judge picks the kind of line — fact, opinion, a request to do something, talk; "show me the screen" and "okay" don't spend agent questions (an English meeting on 27.11: of 14 lines "to you", 1 went to the agent — a real question). At most 12 automatic questions per meeting (`agent.max_auto_per_meeting`), one at a time, only the latest waiting one is kept; when they run out — one hint, then «↗» manually. Small Haiku calls: people from your notes, speaker names every few lines, the meeting title. One longer run per real meeting for `after_meeting`.
 - **Web** — the agent's search queries go to the search provider; it is told never to put internal names or numbers into them.
 - **The server** listens on 127.0.0.1 only. It accepts only its own Host (`127.0.0.1:8787`, `localhost:8787` — protection against DNS rebinding) and only its own extension and panel by Origin: neither an open web page nor another Chrome extension can read the transcript or ask the agent.
 - **Local and not in git:** `.env`, `profile/`, `transcripts/`, `meetings/` (meeting materials), `out/`.
