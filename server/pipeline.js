@@ -13,7 +13,7 @@ export const SAME_CARD_PAUSE_MS = 60_000;
 export const JUDGE_MODES = ["manual", "others", "all"];
 
 // meeting() — текущий контекст встречи (файлы, тема, карточки встречи, «горячая» сессия агента).
-const NO_MEETING = { cards: () => ({}), agentArgs: () => [], brief: () => "", topic: "" };
+const NO_MEETING = { cards: () => ({}), agentArgs: () => [], brief: () => "", webDomains: () => [], topic: "" };
 
 export function createPipeline({ cards, typesafeKey, broadcast, log = console.log, judge: judgeOverride, agent = {}, meeting: getMeeting = () => NO_MEETING, mode = "others" }) {
   let judgeMode = JUDGE_MODES.includes(mode) ? mode : "others";
@@ -21,6 +21,7 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
   const extra = () => getMeeting().agentArgs();
   const dirsOnly = () => getMeeting().agentArgs({ fresh: true });
   const brief = () => getMeeting().brief?.() ?? "";
+  const domains = () => getMeeting().webDomains?.() ?? [];
   // agent — подмена вызовов агента в тестах; по умолчанию — настоящий Claude Code.
   const ag = { auto: askAgent, now: askNow, followUp, ...agent };
   let lines = [];
@@ -55,7 +56,7 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
     if (d.route !== "agent") return;
     broadcast({ kind: "agent", threadId, state: "start", question: line.text, model: d.agentModel });
     try {
-      const r = await ag.auto({ question: line.text, speaker: line.who, context, model: d.agentModel, extra: extra(), brief: brief() });
+      const r = await ag.auto({ question: line.text, speaker: line.who, context, model: d.agentModel, extra: extra(), brief: brief(), domains: domains() });
       if (m !== meeting) return;
       if (r.skipped) return broadcast({ kind: "agent", threadId, state: "skipped", question: line.text, text: r.skipped });
       thread.answer = r.text;
@@ -102,6 +103,7 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
           extra: extra(),
           dirs: dirsOnly(),
           brief: brief(),
+          domains: domains(),
         });
         if (m !== meeting) return;
         t.sessionId = r.sessionId ?? t.sessionId;
@@ -141,7 +143,7 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
       broadcast({ kind: "agent", threadId, state: "start", question, model: "sonnet" });
       log(`[вручную] агенту: ${question.slice(0, 80)}${cardId ? " · карточка " + cardId : ""}`);
       try {
-        const r = await ag.now({ question, speaker: who, context, model: "sonnet", extra: extra(), brief: brief() });
+        const r = await ag.now({ question, speaker: who, context, model: "sonnet", extra: extra(), brief: brief(), domains: domains() });
         if (m !== meeting) return;
         thread.answer = r.text;
         thread.sessionId = r.sessionId;

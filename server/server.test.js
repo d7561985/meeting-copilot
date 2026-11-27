@@ -295,12 +295,20 @@ test("контекст «что угодно»: ссылка, путь и тек
   assert.equal(m.state, "added", "новое после подготовки — снова «добавлено»");
 });
 
-test("агент читает интернет, но не правит файлы; права из профиля добавляются", async () => {
+test("права агента: только явно разрешённое; поиск — всегда, страницы — только с сайтов ссылок встречи", async () => {
   const { agentTools } = await import("./agent.js");
-  const t = agentTools();
-  const allowed = t[t.indexOf("--allowedTools") + 1].split(",");
-  const denied = t[t.indexOf("--disallowedTools") + 1].split(",");
-  for (const x of ["Read", "Grep", "WebSearch", "WebFetch"]) assert.ok(allowed.includes(x), x);
-  for (const x of ["Edit", "Write"]) assert.ok(denied.includes(x), x);
-  assert.ok(!allowed.includes("Bash") && denied.includes("Bash"), "без разрешения в профиле Bash запрещён");
+  const span = (t, flag) => t.slice(t.indexOf(flag) + 1, t.findIndex((x, i) => i > t.indexOf(flag) && x.startsWith("--")) >>> 0);
+  const t = agentTools(["deepgram.com"]);
+  assert.equal(t[t.indexOf("--permission-mode") + 1], "dontAsk", "auto из настроек Claude Code не одобряет лишнее");
+  assert.ok(t.includes("--strict-mcp-config"), "без MCP-коннекторов");
+  const allowed = span(t, "--allowedTools");
+  const denied = span(t, "--disallowedTools");
+  for (const x of ["Read", "Grep", "WebSearch", "WebFetch(domain:deepgram.com)"]) assert.ok(allowed.includes(x), x);
+  assert.ok(!allowed.includes("WebFetch"), "WebFetch без домена не разрешён");
+  assert.ok(!agentTools().some((x) => x.startsWith("WebFetch")), "нет ссылок встречи — нет WebFetch");
+  for (const x of ["Edit", "Write", "Bash"]) assert.ok(denied.includes(x), x);
+  const { MeetingContext } = await import("./meeting.js");
+  const m = new MeetingContext("/tmp/x");
+  m.add("https://deepgram.com/pricing"); m.add("https://www.deepgram.com/a"); m.add("https://deepgram.com/b");
+  assert.deepEqual(m.webDomains(), ["deepgram.com", "www.deepgram.com"]);
 });

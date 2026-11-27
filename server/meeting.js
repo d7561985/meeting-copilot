@@ -105,6 +105,11 @@ export class MeetingContext {
     if (this.isEmpty()) this.state = "empty";
   }
 
+  // Сайты ссылок, которые владелец сам добавил: только с них агенту можно открывать страницы целиком.
+  webDomains() {
+    return [...new Set(this.links.map((l) => new URL(l).hostname))];
+  }
+
   isEmpty() {
     return !this.files.length && !this.paths.length && !this.links.length && !this.notes.length;
   }
@@ -174,9 +179,10 @@ export class MeetingContext {
     const prompt =
       `${P.name} (${P.role} ${P.company}) сейчас начнёт встречу. Подготовься, чтобы потом мгновенно отвечать на вопросы ${P.g.toHim}.\n\n` +
       `${this.brief({ always: true })}\n` +
-      `1. Прочитай материалы встречи: файлы и папки — Read (у презентаций и документов есть текстовая версия .txt), ссылки — WebFetch.\n` +
+      `1. Прочитай материалы встречи: файлы и папки — Read (у презентаций и документов есть текстовая версия .txt), ссылки встречи — WebFetch.\n` +
       `2. Найди в проекте ${P.company} связанные документы (Grep/Glob) — прочитай нужные куски.\n` +
-      `3. Если для вероятных вопросов нужен внешний факт (рынок, компании, технологии, цены) — WebSearch. ` +
+      `3. Если для вероятных вопросов нужен внешний факт (рынок, компании, технологии, цены) — WebSearch; ответ — по выдаче поиска, ` +
+      `открывать страницы можно только по ссылкам встречи. ` +
       `В поисковый запрос не вставляй внутренние имена, числа и названия — только общедоступное.\n` +
       `4. Верни topic — о чём встреча, две фразы; questions — до 8 вопросов, которые вероятнее всего зададут ${P.nameDat}, ` +
       `у каждого answer — прямой ответ одной-двумя фразами с числом, если есть, и source — путь к файлу или ссылка; ` +
@@ -187,7 +193,7 @@ export class MeetingContext {
       const out = await run(
         "claude",
         ["-p", "--model", model, "--output-format", "json", "--json-schema", WARM_SCHEMA,
-          ...agentTools(), ...this.agentArgs({ fresh: true })],
+          ...agentTools(this.webDomains()), ...this.agentArgs({ fresh: true })],
         prompt,
         { cwd: AGENT_DIR, timeoutMs: 360_000 },
       );
