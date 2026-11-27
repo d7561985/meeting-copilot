@@ -39,11 +39,11 @@ const lang = String(raw.language || systemLang() || "en").toLowerCase().startsWi
 const ru = lang === "ru";
 export const profile = {
   lang,
-  // Имя в падежах — для русских промптов: «вопрос к Дмитрию», «спрашивают Дмитрия». Для en — только name.
-  name: need(o.name, "owner.name"), // кто? — Дмитрий
-  nameGen: ru ? need(o.name_gen, "owner.name_gen") : o.name, // чья реплика? — Дмитрия
-  nameDat: ru ? need(o.name_dat, "owner.name_dat") : o.name, // кому? — Дмитрию
-  nameAcc: ru ? need(o.name_acc, "owner.name_acc") : o.name, // кого спрашивают? — Дмитрия
+  // Имя в падежах — для русских промптов: «вопрос к Анне», «спрашивают Анну». Для en — только name.
+  name: need(o.name, "owner.name"), // кто? — Анна
+  nameGen: ru ? need(o.name_gen, "owner.name_gen") : o.name, // чья реплика? — Анны
+  nameDat: ru ? need(o.name_dat, "owner.name_dat") : o.name, // кому? — Анне
+  nameAcc: ru ? need(o.name_acc, "owner.name_acc") : o.name, // кого спрашивают? — Анну
   g: she
     ? { he: "она", his: "её", him: "ей", toHim: "к ней", self: "сама", must: "она должна" }
     : { he: "он", his: "его", him: "ему", toHim: "к нему", self: "сам", must: "он должен" },
