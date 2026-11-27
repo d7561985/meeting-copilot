@@ -71,12 +71,22 @@
     </div>
   </section>
 
+  <!-- История встреч: название из Meet или по содержанию, клик — стенограмма в новой вкладке. -->
+  <section id="histSheet" class="sheet" hidden data-i18n-aria="hist">
+    <div class="sheet-head">
+      <b data-i18n="hist">Встречи</b><span></span>
+      <button id="histClose" class="icon-btn" data-i18n-aria="close">✕</button>
+    </div>
+    <ol id="histList" class="hist"></ol>
+  </section>
+
   <form id="askForm" class="askbar">
     <input id="askInput">
     <button class="btn primary" data-i18n="ask">Спросить</button>
   </form>
   <footer class="foot">
     <button id="ctxOpen" class="ctx-btn"><span id="ctxDot" class="dot"></span><span id="ctxLabel"></span></button>
+    <button id="histOpen" class="link" data-i18n="hist">Встречи</button>
     <span id="conn" class="conn off"></span>
     <a class="dl" href="http://127.0.0.1:8787/transcript" download data-i18n="download">скачать .md</a>
   </footer>

@@ -127,6 +127,19 @@ export async function extractPeople(notes) {
   return [...new Set(people.map((x) => String(x).trim()).filter((x) => x && x.length <= 60))];
 }
 
+// Название встречи по стенограмме — когда в Meet его нет (только код). Haiku по подписке, 3–7 слов.
+export async function makeTitle(text) {
+  const schema = JSON.stringify({ type: "object", properties: { title: { type: "string", maxLength: 80 } }, required: ["title"] });
+  const system = EN
+    ? "Give this meeting a calendar-style title from its transcript: 3–7 words, what it was about and, if clear, with whom. No date, no quotes."
+    : "Придумай встрече название, как в календаре, по её стенограмме: 3–7 слов, о чём и, если ясно, с кем. Без даты и без кавычек.";
+  const out = await run("claude", ["-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+    "--disable-slash-commands", "--no-session-persistence", "--system-prompt", system, "--output-format", "json", "--json-schema", schema], text.slice(0, 12000));
+  const t = String(JSON.parse(out).structured_output?.title ?? "").replace(/["«»]/g, "").trim();
+  if (!t) throw new Error("модель не дала названия");
+  return t.slice(0, 80);
+}
+
 // Решение из ответов судьи. route: none | card | agent.
 export function decide({ toMe, cardId, cardP, fits, complexity }) {
   const flagged = toMe >= THRESHOLD;

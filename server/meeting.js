@@ -41,6 +41,7 @@ export class MeetingContext {
     this.links = []; // http(s)-ссылки — агент открывает их сам (WebFetch)
     this.notes = []; // просто текст: что знаешь о встрече
     this.people = []; // кто будет на встрече — модель достаёт из заметок; один человек — им подписываем чужие реплики
+    this.meetPeople = []; // участники по плиткам Meet (без субтитров тоже)
     this.unreadable = [];
     this.state = "empty"; // empty | added | warming | ready | error
     this.topic = "";
@@ -113,6 +114,11 @@ export class MeetingContext {
     return [...new Set(this.links.map((l) => new URL(l).hostname))];
   }
 
+  // Все известные участники, кроме владельца: из Meet и из заметок.
+  allPeople() {
+    return [...new Set([...this.meetPeople, ...this.people])];
+  }
+
   isEmpty() {
     return !this.files.length && !this.paths.length && !this.links.length && !this.notes.length;
   }
@@ -161,7 +167,7 @@ export class MeetingContext {
       paths: this.paths,
       links: this.links,
       notes: this.notes,
-      people: this.people,
+      people: this.allPeople(),
       unreadable: this.unreadable,
       topic: this.topic,
       questions: this.questions,

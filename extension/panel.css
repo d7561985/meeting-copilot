@@ -151,6 +151,12 @@ textarea { width: 100%; margin-top: 8px; resize: vertical; }
 .chips { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-wrap: wrap; gap: 4px; }
 .chips li { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; padding: 2px 4px 2px 9px; border-radius: 999px; background: var(--acc-bg); color: var(--acc); max-width: 100%; }
 .chip-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hist { list-style: none; margin: 8px 0 0; padding: 0; max-height: 55vh; overflow: auto; }
+.hist li { padding: 8px 2px; border-top: 1px solid var(--line); }
+.hist li:first-child { border-top: 0; }
+.hist a { color: var(--fg); text-decoration: none; font-weight: 600; }
+.hist a:hover, .hist a:focus-visible { color: var(--acc); text-decoration: underline; }
+.hist .meta { font-size: 12px; color: var(--mute); margin-top: 2px; }
 .people-line { font-size: 12px; color: var(--mute); margin: 4px 0 0; }
 .lines .to { color: var(--mute); font-size: 12px; margin-right: 6px; white-space: nowrap; }
 .lines .who.nameable { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }

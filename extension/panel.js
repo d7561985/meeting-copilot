@@ -56,6 +56,7 @@ function render(ev) {
     case "followup": return onFollowup(ev);
     case "addressee": return onAddressee(ev);
     case "rename": return onRename(ev);
+    case "filed": return onFiled(ev);
   }
 }
 
@@ -282,6 +283,16 @@ function resetView() {
 function onLine(ev) {
   if (ev.channel !== 0) state.lastThem = { who: whoLabel(ev.who), at: Date.now() };
   addLine(whoLabel(ev.who), ev.text, ev.channel === 0 ? "me" : "", ev.id, ev);
+}
+
+// Прошлая встреча уходит в базу знаний агента: начало, итог (первая строка отчёта) или ошибка.
+function onFiled(ev) {
+  const text =
+    ev.state === "start" ? tr("filed.start")
+    : ev.state === "done" ? tr("filed.done", (ev.text ?? "").split("\n").find((l) => l.trim()) ?? "", tr("min", Math.max(1, Math.round(ev.ms / 60000))))
+    : tr("filed.error", ev.text ?? "");
+  addLine("—", text, "sys");
+  flashHint(text);
 }
 
 // Кому адресована реплика — «→ имя» после говорящего.
@@ -545,6 +556,33 @@ $("warm").addEventListener("click", () => {
   send({ type: "context-warm" });
 });
 $("ctxClear").addEventListener("click", () => send({ type: "context-clear" }));
+
+// ---------- История встреч ----------
+async function openHistory(on) {
+  $("histSheet").hidden = !on;
+  if (!on) return;
+  sheet.hidden = true;
+  const list = await fetch(`${HTTP}/meetings`).then((r) => r.json()).catch(() => []);
+  $("histList").replaceChildren(
+    ...(list.length ? list : [null]).map((m) => {
+      const li = el("li");
+      if (!m) return li.append(tr("hist.empty")), li;
+      const a = el("a", null, m.generic || !m.title ? tr("hist.untitled") : m.title);
+      a.href = `${HTTP}/meetings/${m.file}`;
+      a.target = "_blank";
+      a.rel = "noopener";
+      const [d, t] = m.date.split(" ");
+      const meta = [`${d.split("-").reverse().slice(0, 2).join(".")} ${t}`, tr("hist.lines", m.lines)];
+      if (m.current) meta.push(tr("hist.current"));
+      if (m.filed) meta.push(`${tr("hist.filed")} ✓`);
+      li.append(a, el("div", "meta", meta.join(" · ")));
+      return li;
+    }),
+  );
+}
+$("histOpen").addEventListener("click", () => openHistory($("histSheet").hidden));
+$("histClose").addEventListener("click", () => openHistory(false));
+document.addEventListener("keydown", (e) => e.key === "Escape" && !$("histSheet").hidden && openHistory(false));
 
 // «Раньше на встрече»: время «N мин» обновляем раз в полминуты.
 setInterval(() => state.order.length > 1 && renderEarlier(), 30_000);

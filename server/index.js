@@ -3,13 +3,13 @@
 //   node index.js            — обычный режим
 //   node index.js --replay   — прогон записи из профиля (replay) вместо звука — проверка без Deepgram
 import { createServer } from "node:http";
-import { readFileSync, existsSync, realpathSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, realpathSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { openDeepgram } from "./deepgram.js";
 import { createPipeline } from "./pipeline.js";
-import { extractPeople, loadCards } from "./router.js";
+import { extractPeople, loadCards, makeTitle } from "./router.js";
 import { replayLines } from "./replay.js";
 import { Transcript } from "./transcript.js";
 import { MAX_FILE_BYTES, MeetingContext } from "./meeting.js";
@@ -17,6 +17,7 @@ import { SELF_NAMES, SpeakerNames } from "./speakers.js";
 import { CHANNEL_THEM } from "./deepgram.js";
 import { PROFILE_DIR, profile } from "./profile.js";
 import { extensionIdFor, makeGuard } from "./guard.js";
+import { fileMeeting, shouldFile } from "./after.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
@@ -35,10 +36,14 @@ const ui = new Set();
 // События текущей встречи — новая или переоткрытая панель получает их сразу и видит ветки и стенограмму.
 let history = [];
 let lastActivity = 0;
-const KEEP_EVENTS = new Set(["line", "card", "agent", "followup", "addressee", "rename"]);
+const KEEP_EVENTS = new Set(["line", "card", "agent", "followup", "addressee", "rename", "filed"]);
+// Сколько реплик на текущей встрече — решает, отдавать ли её в базу после конца.
+let stats = { lines: 0, them: 0 };
+const filed = new Set(); // стенограммы, уже отданные агенту
 const broadcast = (ev) => {
   if (ev.kind === "status" || ev.kind === "error") console.log(`[${ev.kind}] ${ev.text}`);
   transcript.record(ev);
+  if (ev.kind === "line") (stats.lines += 1), ev.channel === CHANNEL_THEM && (stats.them += 1);
   if (KEEP_EVENTS.has(ev.kind)) {
     history.push(ev);
     if (history.length > 600) history = history.slice(-600);
@@ -99,9 +104,41 @@ function stamp() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
 }
 
+// Конец встречи: дописать стенограмму (таблица «Говорящие») и, если встреча настоящая, отдать агенту в его базу.
+function handOff(reason) {
+  const path = transcript.finish();
+  const s = stats;
+  stats = { lines: 0, them: 0 };
+  if (!path || filed.has(path)) return;
+  filed.add(path);
+  // Нет названия из Meet — придумываем по содержанию (Haiku), чтобы в истории встреча была не просто датой.
+  const titled = Transcript.header(path).generic && s.lines >= 6
+    ? makeTitle(readFileSync(path, "utf-8")).then((t) => (Transcript.retitle(path, t), console.log(`[status] название встречи: ${t}`)), (e) => console.log(`[status] название: ${e.message.slice(0, 120)}`))
+    : Promise.resolve();
+  if (!shouldFile(s)) return s.lines && console.log(`[status] встреча не в базу (${reason}): реплик ${s.lines}, собеседника ${s.them}`);
+  const materials = meeting.files.length ? meeting.dir : null;
+  console.log(`[status] встреча → база (${reason}): ${path}`);
+  broadcast({ kind: "filed", state: "start", path, at: Date.now() });
+  titled
+    .then(() => fileMeeting({ transcript: path, materials, outDir: join(ROOT, "out/filed") }))
+    .then((r) => {
+      console.log(`[status] база: ${Math.round(r.ms / 1000)} с, ходов ${r.turns}${r.denied.length ? `, отказов ${r.denied.length}: ${r.denied.join("; ").slice(0, 300)}` : ""} — ${r.text.slice(0, 200)}`);
+      broadcast({ kind: "filed", state: "done", path, text: r.text, ms: r.ms, at: Date.now() });
+    })
+    .catch((e) => {
+      console.log(`[status] база: ошибка — ${e.message.slice(0, 300)}`);
+      broadcast({ kind: "filed", state: "error", path, text: e.message.slice(0, 300), at: Date.now() });
+    });
+}
+// Тишина дольше 15 минут — встреча закончилась: отдаём её в базу, не дожидаясь следующего звука.
+setInterval(() => {
+  if (stats.lines && Date.now() - lastActivity > NEW_MEETING_AFTER_MS) handOff("тишина больше 15 минут");
+}, 60_000).unref();
+
 // «Новая встреча»: чистый контекст судьи и агента, новые ветки, новый файл стенограммы.
 // reason — для журнала и стенограммы, code — для панели (reset.button | panel | silence | replay).
 function newMeeting(reason, code) {
+  handOff(reason);
   pipeline.newMeeting();
   speakerNames.reset();
   history = [];
@@ -179,6 +216,15 @@ const http = createServer((req, res) => {
           speakerNames.add(m.names, Date.now());
           for (const n of m.names) if (!seenNames.has(n)) seenNames.add(n) && console.log(`[status] имя из субтитров Meet: ${n}${SELF_NAMES.test(n) ? " (это ты — не подписываем)" : ""}`);
         }
+        if (typeof m.title === "string" && m.title.trim()) transcript.setTitle(m.title);
+        if (Array.isArray(m.participants)) {
+          const others = m.participants.map((n) => String(n).trim()).filter((n) => n && !SELF_NAMES.test(n)).slice(0, 30);
+          if (others.join("|") !== meeting.meetPeople.join("|")) {
+            meeting.meetPeople = others;
+            console.log(`[status] участники по плиткам Meet: ${others.join(", ") || "—"}`);
+            sendContext();
+          }
+        }
         if (typeof m.captions === "boolean" && m.captions !== live.captions) {
           live.captions = m.captions;
           console.log(`[status] субтитры Meet: ${m.captions ? "есть — имена говорящих берём из них" : "выключены — имён не будет"}`);
@@ -201,6 +247,26 @@ const http = createServer((req, res) => {
     req.on("data", (d) => (body += d).length > 2000 && req.destroy());
     req.on("end", () => console.log(`[ext] ${body.slice(0, 500)}`));
     return res.writeHead(204).end();
+  }
+  // История встреч: название, дата, сколько реплик, отдана ли в базу. Пустые и проверочные (меньше 3 реплик) не показываем.
+  if (req.url === "/meetings") {
+    const dir = join(ROOT, "transcripts");
+    const list = (existsSync(dir) ? readdirSync(dir) : [])
+      .filter((f) => f.endsWith(".md"))
+      .map((f) => ({ file: f, ...Transcript.header(join(dir, f)), filed: existsSync(join(ROOT, "out/filed", f)), current: transcript.path?.endsWith(f) ?? false }))
+      .filter((m) => m.lines >= 3 || m.current)
+      .sort((a, b) => b.file.localeCompare(a.file))
+      .slice(0, 100);
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+    return res.end(JSON.stringify(list));
+  }
+  // Стенограмма встречи из истории — по имени файла из списка (не путь: ../ не пройдёт).
+  const tm = req.url.match(/^\/meetings\/(\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\.md)$/);
+  if (tm) {
+    const f = join(ROOT, "transcripts", tm[1]);
+    if (!existsSync(f)) return res.writeHead(404).end();
+    res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+    return res.end(readFileSync(f));
   }
   // Стенограмма последней сессии файлом. Чужая страница скачать может, а прочитать — нет (нет CORS).
   if (req.url === "/transcript") {
@@ -317,6 +383,8 @@ wss.on("connection", (ws, req) => {
   const dg = openDeepgram({
     key: env.DEEPGRAM_API_KEY,
     onUtterance: (u) => {
+      // Встреча уже отдана в базу по тишине, а разговор продолжился — это новая встреча.
+      if (filed.has(transcript.path)) newMeeting("звук после паузы больше 15 минут", "silence");
       let name = null;
       if (u.channel === CHANNEL_THEM && marks.length && u.start !== undefined) {
         name = speakerNames.nameFor({ speaker: u.speaker, startAt: wallOf(u.start), endAt: wallOf(u.end) });

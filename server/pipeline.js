@@ -100,7 +100,7 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
     // name — имя из субтитров Meet, если сервер его сопоставил; иначе номер голоса Deepgram.
     // how — как установлен говорящий: mic | captions | named (владелец назвал) | single (один ожидаемый) | voice.
     onUtterance({ channel, speaker, text, name }) {
-      const people = getMeeting().people ?? [];
+      const people = getMeeting().allPeople?.() ?? getMeeting().people ?? [];
       let who, how;
       if (channel === CHANNEL_ME) [who, how] = [W.me, "mic"];
       else if (name) [who, how] = [name, "captions"];

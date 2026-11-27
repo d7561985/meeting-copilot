@@ -375,3 +375,18 @@ test("стенограмма: реплика ждёт адресата, карт
   assert.match(body, /\*\*Валера → Я:\*\* Когда релиз\?\n\n> → вопрос тебе/);
   assert.match(body, /## Говорящие[\s\S]*\| Валера \| 1 \| назвал владелец \|/);
 });
+
+test("после встречи: в базу — только настоящая встреча; агент пишет лишь в папки из профиля, без интернета", async () => {
+  const { shouldFile, fileRequest } = await import("./after.js");
+  assert.equal(shouldFile({ lines: 19, them: 10 }), false, "меньше 20 реплик — проверочная");
+  assert.equal(shouldFile({ lines: 40, them: 0 }), false, "говорил только владелец");
+  assert.equal(shouldFile({ lines: 20, them: 1 }), true);
+  const { args, prompt } = fileRequest({ transcript: "/Users/x/mc/transcripts/2026-11-27_10-00-00.md" });
+  assert.equal(args[args.indexOf("--permission-mode") + 1], "dontAsk");
+  assert.equal(args[args.indexOf("--add-dir") + 1], "/Users/x/mc/transcripts");
+  const allowed = args.slice(args.indexOf("--allowedTools") + 1, args.indexOf("--disallowedTools"));
+  assert.ok(allowed.includes("Write(/docs/meetings/**)") && !allowed.some((t) => t === "Write" || t.startsWith("Bash")), "запись — только в docs/meetings");
+  assert.ok(args.slice(args.indexOf("--disallowedTools") + 1).includes("WebFetch"));
+  assert.match(prompt, /Стенограмма Meeting Copilot: \/Users\/x\/mc\/transcripts\/2026-11-27_10-00-00\.md/);
+  assert.match(prompt, /Материалы встречи: —/);
+});

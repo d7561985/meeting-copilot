@@ -1,6 +1,8 @@
 // На странице Google Meet: кто сейчас говорит — по субтитрам Meet (их видишь только ты).
 // Текст субтитров не берём (его даёт Deepgram), только имя и момент, когда его фраза менялась.
 // Разметка Meet (проверена 26.11 на живом звонке): область субтитров, записи, имя, текст.
+// Ещё раз в 5 с: название встречи (из календаря; код встречи — не название) и участники по плиткам видео —
+// это работает и без субтитров. Разметку плиток на живом звонке ещё не проверяли: сервер пишет в журнал, что пришло.
 (() => {
   const SEL = {
     region: '[role="region"].vNKgIf.UDinHf',
@@ -56,5 +58,23 @@
     send({ names: [...speaking] });
     speaking = new Set();
   }, 400);
-  setInterval(() => send({ captions: Boolean(document.querySelector(SEL.region) || document.querySelector(SEL.regionFallback)) }), 5000);
+  const CODE = /^[a-z]{3,4}-[a-z]{3,4}-[a-z]{3,4}$/i;
+  function title() {
+    const t = (document.querySelector("[data-meeting-title]")?.getAttribute("data-meeting-title") ||
+      document.title.replace(/^(Google )?Meet\s*[-–—:]\s*/i, "")).trim();
+    return t && !CODE.test(t) && !/^(Google )?Meet$/i.test(t) ? t.slice(0, 120) : null;
+  }
+  // Плитка участника: data-participant-id; имя — первая короткая строка её текста.
+  function participants() {
+    const names = new Set();
+    for (const el of document.querySelectorAll("[data-participant-id]")) {
+      const n = (el.innerText || "").split("\n").map((s) => s.trim()).find((s) => s.length >= 2 && s.length <= 40);
+      if (n) names.add(n);
+    }
+    return [...names].slice(0, 30);
+  }
+  setInterval(
+    () => send({ captions: Boolean(document.querySelector(SEL.region) || document.querySelector(SEL.regionFallback)), title: title(), participants: participants() }),
+    5000,
+  );
 })();

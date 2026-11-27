@@ -30,6 +30,7 @@ export class Transcript {
 
   start(title) {
     this.finish();
+    this.title = null;
     mkdirSync(this.dir, { recursive: true });
     const d = new Date();
     const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
@@ -126,6 +127,29 @@ export class Transcript {
 
   write(s) {
     appendFileSync(this.path, s, "utf-8");
+  }
+
+  // Название встречи (из Meet или придуманное по содержанию) — в первую строку файла: «# Название — дата».
+  setTitle(title) {
+    const t = String(title ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+    if (!t || !this.path || t === this.title) return;
+    this.title = t;
+    Transcript.retitle(this.path, t);
+  }
+
+  static retitle(path, title) {
+    if (!existsSync(path)) return;
+    const body = readFileSync(path, "utf-8");
+    writeFileSync(path, body.replace(/^# .*? — (\d\d\.\d\d\.\d{4} \d\d:\d\d:\d\d)/, `# ${title} — $1`), "utf-8");
+  }
+
+  // Шапка файла: название, дата; сколько реплик; есть ли название, кроме «Встреча».
+  static header(path) {
+    const body = readFileSync(path, "utf-8");
+    const m = body.match(/^# (.*?) — (\d\d)\.(\d\d)\.(\d{4}) (\d\d:\d\d)/);
+    const lines = (body.match(/^\[\d\d:\d\d:\d\d\] /gm) ?? []).length;
+    const title = m?.[1] ?? "";
+    return { title, generic: /^(Встреча|Meeting)$/.test(title), date: m ? `${m[4]}-${m[3]}-${m[2]} ${m[5]}` : "", lines };
   }
 
   read() {
