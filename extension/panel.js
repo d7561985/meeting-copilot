@@ -46,6 +46,7 @@ function render(ev) {
     case "profile": return applyProfile(ev);
     case "live": return renderLive(ev);
     case "mode": return renderMode(ev.mode);
+    case "quality": return renderQuality(ev);
     case "context": return renderContext(ev);
     case "status": return;
     case "error": addLine("!", errText(ev), "err"); return flashHint(errText(ev));
@@ -520,7 +521,11 @@ function renderContext(c) {
 }
 
 const sheet = $("ctxSheet");
+// Листы снизу — контекст, встречи, настройки: открыт один за раз.
+const SHEETS = ["ctxSheet", "histSheet", "setSheet"];
+const onlySheet = (id) => SHEETS.forEach((s) => s !== id && ($(s).hidden = true));
 const openSheet = (on) => {
+  if (on) onlySheet("ctxSheet");
   sheet.hidden = !on;
   if (on) $("drop").focus();
 };
@@ -564,7 +569,7 @@ $("ctxClear").addEventListener("click", () => send({ type: "context-clear" }));
 async function openHistory(on) {
   $("histSheet").hidden = !on;
   if (!on) return;
-  sheet.hidden = true;
+  onlySheet("histSheet");
   const list = await fetch(`${HTTP}/meetings`).then((r) => r.json()).catch(() => []);
   $("histList").replaceChildren(
     ...(list.length ? list : [null]).map((m) => {
@@ -584,8 +589,24 @@ async function openHistory(on) {
   );
 }
 $("histOpen").addEventListener("click", () => openHistory($("histSheet").hidden));
+$("histBtn").addEventListener("click", () => openHistory($("histSheet").hidden));
 $("histClose").addEventListener("click", () => openHistory(false));
 document.addEventListener("keydown", (e) => e.key === "Escape" && !$("histSheet").hidden && openHistory(false));
+
+// ---------- Настройки: качество распознавания ----------
+function openSettings(on) {
+  if (on) onlySheet("setSheet");
+  $("setSheet").hidden = !on;
+}
+function renderQuality(ev) {
+  for (const b of document.querySelectorAll(".qual button")) b.setAttribute("aria-checked", String(b.dataset.quality === ev.quality));
+  $("priceEco").textContent = tr("q.price", ev.usdPerHour?.eco ?? "");
+  $("priceBest").textContent = tr("q.price", ev.usdPerHour?.best ?? "");
+}
+$("setBtn").addEventListener("click", () => openSettings($("setSheet").hidden));
+$("setClose").addEventListener("click", () => openSettings(false));
+document.addEventListener("keydown", (e) => e.key === "Escape" && !$("setSheet").hidden && openSettings(false));
+for (const b of document.querySelectorAll(".qual button")) b.addEventListener("click", () => send({ type: "quality", quality: b.dataset.quality }));
 
 // «Раньше на встрече»: время «N мин» обновляем раз в полминуты.
 setInterval(() => state.order.length > 1 && renderEarlier(), 30_000);

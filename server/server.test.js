@@ -427,3 +427,15 @@ test("имена из чужого текста: без разметки; «я»
   assert.equal(events.filter((e) => e.kind === "rename").length, 0, "голос нельзя назвать «Я»");
   assert.equal(typeof guessSpeakers, "function");
 });
+
+test("качество распознавания: эконом — один язык, без подсказок и голосов; лучшее — вперемешку с английским, подсказки, голоса", async () => {
+  const { QUALITY } = await import("./deepgram.js");
+  const eco = new URL(deepgramUrl({ quality: "eco" })).searchParams;
+  assert.deepEqual([eco.get("model"), eco.get("language"), eco.get("diarize"), eco.getAll("keyterm").length, eco.getAll("language_hint").length], ["nova-3", "ru", "false", 0, 0]);
+  const best = new URL(deepgramUrl({ quality: "best" })).searchParams;
+  assert.deepEqual([best.get("language"), best.get("diarize"), best.getAll("language_hint")], ["multi", "true", ["ru", "en"]]);
+  assert.ok(best.getAll("keyterm").length > 0);
+  assert.equal(new URL(deepgramUrl({ quality: "нет такого" })).searchParams.get("language"), "multi", "неизвестное — как лучшее");
+  assert.ok(QUALITY.eco.usdPerHour < QUALITY.best.usdPerHour);
+  for (const p of [eco, best]) assert.deepEqual([p.get("channels"), p.get("multichannel"), p.get("mip_opt_out")], ["2", "true", "true"]);
+});

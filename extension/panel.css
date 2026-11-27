@@ -47,6 +47,18 @@ button { cursor: pointer; }
 .icon-btn[aria-pressed="true"] { background: var(--warn); color: #fff; }
 .icon-btn.armed { background: var(--bad); color: #fff; }
 .top #mute { margin-left: auto; }
+.top .icon-btn { width: 30px; }
+
+/* ---------- Настройки: качество распознавания ---------- */
+.set-label { margin: 10px 0 6px; font-size: 12px; font-weight: 600; color: var(--mute); }
+.qual { display: grid; gap: 6px; }
+.qual button { text-align: left; border: 1.5px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--card); display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; cursor: pointer; }
+.qual button b { font-size: 14px; }
+.qual .price { font-size: 12px; color: var(--mute); align-self: center; }
+.qual .q-desc { grid-column: 1 / -1; font-size: 12px; color: var(--mute); line-height: 1.4; }
+.qual button[aria-checked="true"] { border-color: var(--acc); background: var(--acc-bg); }
+.qual button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.set-note { margin: 8px 0 0; font-size: 12px; color: var(--mute); line-height: 1.4; }
 .hint-line { margin: 0 14px 8px; font-size: 12px; color: var(--warn); }
 
 /* ---------- Режим судьи: сегменты ---------- */

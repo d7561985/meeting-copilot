@@ -8,13 +8,28 @@ export const CHANNEL_THEM = 1;
 // Подсказка имён и терминов (Nova-3 keyterm) — keyterms в профиле.
 export const KEYTERMS = profile.keyterms;
 
-export function deepgramUrl({ sampleRate = 16000, keyterms = KEYTERMS } = {}) {
+// Качество распознавания — тумблер в панели; под капотом — параметры Deepgram Nova-3. Цены — deepgram.com/pricing,
+// промо без даты окончания, на 27.11.2026: за минуту одного канала, каналов два («я» и «они»).
+// eco  — только язык профиля (монолингвальная Nova-3, русская улучшена 17.08.2026), без подсказок слов и без
+//        различения голосов: 0,0048 × 2 = $0,58/ч. Английские слова и термины — хуже; собеседники не различаются
+//        по голосу — имена только из субтитров, плиток Meet или «один собеседник».
+// best — язык профиля и английский вперемешку (multi + language_hint), подсказки слов, различение голосов:
+//        (0,0058 + 0,0013 + 0,0020) × 2 = $1,09/ч. Так было до тумблера.
+export const QUALITY = {
+  eco: { language: profile.lang, keyterms: false, diarize: false, usdPerHour: 0.58 },
+  best: { language: "multi", hints: [...new Set([profile.lang, "en"])], keyterms: true, diarize: true, usdPerHour: 1.09 },
+};
+export const DEFAULT_QUALITY = "best";
+
+export function deepgramUrl({ sampleRate = 16000, keyterms = KEYTERMS, quality = DEFAULT_QUALITY } = {}) {
+  const q = QUALITY[quality] ?? QUALITY[DEFAULT_QUALITY];
   const p = new URLSearchParams({
-    model: "nova-3", language: "multi", encoding: "linear16", sample_rate: String(sampleRate),
-    channels: "2", multichannel: "true", diarize: "true", punctuate: "true", smart_format: "true",
+    model: "nova-3", language: q.language, encoding: "linear16", sample_rate: String(sampleRate),
+    channels: "2", multichannel: "true", diarize: String(q.diarize), punctuate: "true", smart_format: "true",
     interim_results: "true", utterance_end_ms: "1000", endpointing: "300", mip_opt_out: "true",
   });
-  for (const k of keyterms) p.append("keyterm", k);
+  for (const h of q.hints ?? []) p.append("language_hint", h);
+  if (q.keyterms) for (const k of keyterms) p.append("keyterm", k);
   return `wss://api.deepgram.com/v1/listen?${p}`;
 }
 
@@ -83,8 +98,8 @@ function mode(arr) {
 }
 
 // Открывает поток в Deepgram. Возвращает {send(pcm), close()}.
-export function openDeepgram({ key, onUtterance, onStatus, onActivity, onState }) {
-  const ws = new WebSocket(deepgramUrl(), { headers: { Authorization: `Token ${key}` } });
+export function openDeepgram({ key, quality, onUtterance, onStatus, onActivity, onState }) {
+  const ws = new WebSocket(deepgramUrl({ quality }), { headers: { Authorization: `Token ${key}` } });
   const asm = new UtteranceAssembler(onUtterance);
   const queue = [];
   let keepAlive = null;

@@ -14,7 +14,7 @@ import { replayLines } from "./replay.js";
 import { Transcript } from "./transcript.js";
 import { MAX_FILE_BYTES, MeetingContext } from "./meeting.js";
 import { SELF_NAMES, SpeakerNames } from "./speakers.js";
-import { CHANNEL_THEM } from "./deepgram.js";
+import { CHANNEL_THEM, DEFAULT_QUALITY, QUALITY } from "./deepgram.js";
 import { PROFILE_DIR, profile } from "./profile.js";
 import { extensionIdFor, makeGuard } from "./guard.js";
 import { fileMeeting, shouldFile } from "./after.js";
@@ -62,6 +62,10 @@ const speakerNames = new SpeakerNames();
 const seenNames = new Set();
 const pipeline = createPipeline({ cards, typesafeKey: env.TYPESAFE_API_KEY, broadcast, meeting: () => meeting, mode: settings.judgeMode });
 const modeEvent = () => ({ kind: "mode", mode: pipeline.getMode() });
+// Качество распознавания: eco | best, переживает перезапуск; смена — сразу, даже посреди звонка.
+const quality = () => (QUALITY[settings.quality] ? settings.quality : DEFAULT_QUALITY);
+const qualityEvent = () => ({ kind: "quality", quality: quality(), usdPerHour: Object.fromEntries(Object.entries(QUALITY).map(([k, v]) => [k, v.usdPerHour])) });
+const dgSwaps = new Set(); // по одной на слушаемую вкладку: переподключить Deepgram с новым качеством
 const sendAll = (ev) => {
   const s = JSON.stringify(ev);
   for (const c of ui) if (c.readyState === 1) c.send(s);
@@ -303,6 +307,13 @@ wss.on("connection", (ws, req) => {
       } catch {
         return;
       }
+      if (msg.type === "quality" && QUALITY[msg.quality] && msg.quality !== quality()) {
+        settings.quality = msg.quality;
+        saveSettings();
+        console.log(`[status] качество распознавания: ${msg.quality} (~$${QUALITY[msg.quality].usdPerHour}/ч)`);
+        sendAll(qualityEvent());
+        for (const swap of dgSwaps) swap();
+      }
       if (msg.type === "name-speaker") pipeline.nameSpeaker(Number(msg.speaker), msg.name);
       if (msg.type === "followup") pipeline.onFollowUp(Number(msg.threadId), String(msg.text ?? "").slice(0, 2000));
       if (msg.type === "new-meeting") newMeeting("кнопка в панели", "panel");
@@ -347,6 +358,7 @@ wss.on("connection", (ws, req) => {
     });
     ws.send(JSON.stringify(liveEvent()));
     ws.send(JSON.stringify(modeEvent()));
+    ws.send(JSON.stringify(qualityEvent()));
     ws.send(JSON.stringify(meeting.summary()));
     ws.send(JSON.stringify({ kind: "status", text: `сервер на связи · Deepgram: ${env.DEEPGRAM_API_KEY ? "ключ есть" : "нет ключа"} · судья: ${env.TYPESAFE_API_KEY ? "Jev" : "Haiku"}` }));
     if (process.argv.includes("--replay") && !replayStarted) startReplay().catch((e) => broadcast({ kind: "error", text: e.message }));
@@ -374,14 +386,15 @@ wss.on("connection", (ws, req) => {
   const BYTES_PER_SEC = 16000 * 2 * 2; // 16 кГц, int16, 2 канала
   let sentBytes = 0;
   let wasMuted = true;
-  const marks = [];
+  let marks = [];
   const wallOf = (t) => {
     let m = marks[0];
     for (const x of marks) if (x.dg <= t) m = x;
     return m ? m.wall + (t - m.dg) * 1000 : null;
   };
-  const dg = openDeepgram({
+  const connectDg = () => openDeepgram({
     key: env.DEEPGRAM_API_KEY,
+    quality: quality(),
     onUtterance: (u) => {
       // Встреча уже отдана в базу по тишине, а разговор продолжился — это новая встреча.
       if (filed.has(transcript.path)) newMeeting("звук после паузы больше 15 минут", "silence");
@@ -398,6 +411,18 @@ wss.on("connection", (ws, req) => {
       sendLive();
     },
   });
+  let dg = connectDg();
+  // Сменили качество посреди звонка: новый поток Deepgram с новыми параметрами, время Deepgram — заново;
+  // старый поток закрываем — он успевает отдать последние фразы.
+  const swap = () => {
+    const old = dg;
+    dg = connectDg();
+    sentBytes = 0;
+    marks = [];
+    wasMuted = true;
+    old.close();
+  };
+  dgSwaps.add(swap);
   // Живой индикатор для панели: громкость каналов и активность Deepgram, 4 раза в секунду.
   const levels = audioMeter(() => {}, 250, (rms) => {
     live.me = rms[0];
@@ -419,6 +444,7 @@ wss.on("connection", (ws, req) => {
     levels.add(data);
   });
   ws.on("close", () => {
+    dgSwaps.delete(swap);
     meter.stop();
     levels.stop();
     dg.close();
