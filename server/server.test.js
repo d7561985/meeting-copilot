@@ -460,3 +460,32 @@ test("плитки Meet: подписи иконок и сам владелец 
   assert.equal(cleanName("Alessia Zaurrini"), "Alessia Zaurrini");
   assert.equal(cleanName("Ольга"), "Ольга");
 });
+
+test("шаги агента: вызов инструмента → понятный шаг; путь — от папки проекта; домен вместо адреса", async () => {
+  const { stepOf, AGENT_DIR } = await import("./agent.js");
+  assert.deepEqual(stepOf({ name: "Grep", input: { pattern: "игры март" } }), { code: "step.search", arg: "игры март" });
+  assert.deepEqual(stepOf({ name: "Read", input: { file_path: `${AGENT_DIR}/private/kb/decisions/C1.md` } }), { code: "step.read", arg: "private/kb/decisions/C1.md" });
+  assert.deepEqual(stepOf({ name: "WebSearch", input: { query: "Deepgram pricing" } }), { code: "step.web", arg: "Deepgram pricing" });
+  assert.deepEqual(stepOf({ name: "WebFetch", input: { url: "https://deepgram.com/pricing?x=1" } }), { code: "step.fetch", arg: "deepgram.com" });
+  assert.deepEqual(stepOf({ name: "Skill", input: { skill: "delulu-kb" } }), { code: "step.skill", arg: "delulu-kb" });
+});
+
+test("конвейер: шаги агента — событиями progress; «обычно ~N с» — медиана прошлых; вопрос без факта — плашка heard", async () => {
+  const { createPipeline } = await import("./pipeline.js");
+  const events = [];
+  let saved = null;
+  const judge = async ({ last }) => last.includes("экран")
+    ? { route: "none", flagged: true, kind: "action", judge: "stub", ms: 1, scores: { toMe: 1 } }
+    : { route: "agent", flagged: true, cardId: null, judge: "stub", ms: 1, scores: { toMe: 1 } };
+  const auto = async ({ onStep }) => (onStep({ code: "step.search", arg: "x" }), onStep({ code: "step.write" }), { text: "Ответ: да", ms: 40_000, model: "sonnet" });
+  const p = createPipeline({ cards: {}, broadcast: (e) => events.push(e), log: () => {}, judge, agent: { auto, remaining: () => 5 },
+    agentMs: [10_000, 20_000, 90_000], onAgentMs: (l) => (saved = l), mode: "others" });
+  p.onUtterance({ channel: 1, speaker: 0, text: "Сколько игр в марте?" });
+  p.onUtterance({ channel: 1, speaker: 0, text: "Покажи экран, пожалуйста" });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(events.find((e) => e.kind === "agent" && e.state === "start").typicalMs, 20_000, "медиана 10/20/90 с");
+  assert.deepEqual(events.filter((e) => e.kind === "progress").map((e) => e.code), ["step.search", "step.write"]);
+  assert.deepEqual(saved, [10_000, 20_000, 90_000, 40_000]);
+  const heard = events.find((e) => e.kind === "heard");
+  assert.deepEqual([heard.type, heard.question], ["action", "Покажи экран, пожалуйста"]);
+});

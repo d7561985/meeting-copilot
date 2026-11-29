@@ -58,6 +58,8 @@ function render(ev) {
     case "addressee": return onAddressee(ev);
     case "rename": return onRename(ev);
     case "filed": return onFiled(ev);
+    case "progress": return onProgress(ev);
+    case "heard": return flashHint(tr("heard", whoLabel(ev.who), ev.question.length > 90 ? `${ev.question.slice(0, 90)}…` : ev.question, tr(`kind.${ev.type}`)));
   }
 }
 
@@ -132,10 +134,26 @@ function onCard(ev) {
 function onAgent(ev) {
   const t = state.threads.get(ev.threadId);
   if (!t) return;
-  t.agent = { state: ev.state, text: ev.code ? tr(ev.code, ...(ev.params ?? [])) : ev.text ?? "", ms: ev.ms, model: ev.model };
-  if (ev.threadId === state.current) renderNow();
+  const steps = ev.state === "start" ? [] : t.agent?.steps ?? [];
+  t.agent = { state: ev.state, text: ev.code ? tr(ev.code, ...(ev.params ?? [])) : ev.text ?? "", ms: ev.ms, model: ev.model, steps,
+    at: ev.state === "start" ? ev.at ?? Date.now() : t.agent?.at, typicalMs: ev.typicalMs ?? t.agent?.typicalMs };
+  if (ev.threadId === state.current) renderNow({ keepInput: true });
   renderEarlier();
 }
+
+// Шаг агента по ходу работы — в карточку вопроса (то же, что в оверлее на странице Meet).
+function onProgress(ev) {
+  const t = state.threads.get(ev.threadId);
+  if (!t?.agent || ev.role !== "answer") return;
+  t.agent.steps.push({ code: ev.code, arg: ev.arg });
+  if (ev.threadId === state.current) renderNow({ keepInput: true });
+}
+// Время ответа агента: идёт / обычно — раз в секунду, пока ищет.
+setInterval(() => {
+  const t = state.threads.get(state.current);
+  const el = document.querySelector("#now .eta");
+  if (t?.agent?.state === "start" && el) el.textContent = `${tr("sec", Math.round((Date.now() - t.agent.at) / 1000))} · ${tr("eta", Math.round((t.agent.typicalMs ?? 30000) / 1000))}`;
+}, 1000);
 
 function onFollowup(ev) {
   const t = state.threads.get(ev.threadId);
@@ -186,6 +204,17 @@ function renderNow({ keepInput = false } = {}) {
     if (t.agent?.state === "skipped" || t.agent?.state === "error") p.textContent = tr("agent.failed", AGENT, t.agent.text);
     else p.append(typing(), document.createTextNode(tr("agent.searching", AGENT)));
     box.append(p);
+    // Шаги агента и время — пока ищет.
+    if (t.agent?.steps?.length || t.agent?.state === "start") {
+      const ul = el("ul", "steps");
+      for (const [i, s] of (t.agent.steps ?? []).entries()) {
+        const last = i === t.agent.steps.length - 1;
+        const li = el("li", last ? "now" : "done");
+        li.append(el("span", "i", last ? "◌" : "✓"), el("span", "t", tr(s.code, s.arg ?? "")));
+        ul.append(li);
+      }
+      if (t.agent.state === "start") box.append(ul, el("div", "eta", ""));
+    }
   }
 
   // Карточка есть, а агент тоже работал (явный вопрос) — его ответ отдельным блоком.
@@ -614,6 +643,12 @@ $("setBtn").addEventListener("click", () => openSettings($("setSheet").hidden));
 $("setClose").addEventListener("click", () => openSettings(false));
 document.addEventListener("keydown", (e) => e.key === "Escape" && !$("setSheet").hidden && openSettings(false));
 for (const b of document.querySelectorAll(".qual button")) b.addEventListener("click", () => send({ type: "quality", quality: b.dataset.quality }));
+// Оверлей на странице Meet — только в плагине (на странице /panel chrome.storage нет).
+if (globalThis.chrome?.storage?.local) {
+  $("ovRow").hidden = false;
+  chrome.storage.local.get("overlayOn").then(({ overlayOn }) => ($("ovToggle").checked = overlayOn !== false)).catch(() => {});
+  $("ovToggle").addEventListener("change", (e) => chrome.storage.local.set({ overlayOn: e.target.checked }));
+}
 
 // «Раньше на встрече»: время «N мин» обновляем раз в полминуты.
 setInterval(() => state.order.length > 1 && renderEarlier(), 30_000);

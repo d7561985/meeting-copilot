@@ -56,12 +56,46 @@ async function start(streamId) {
   ws.onopen = () => report("поток на сервер открыт");
   ws.onerror = () => report("поток на сервер: ошибка соединения");
   pcm.port.onmessage = (e) => ws.readyState === 1 && ws.send(e.data);
-  session = { ctx, playback, ws, streams: [mic, tab] };
+  session = { ctx, playback, ws, streams: [mic, tab], ui: null };
+  openUi();
   return { ok: true };
+}
+
+// События для оверлея на странице звонка — тот же поток, что видит панель, пока идёт прослушивание.
+// Прошлое (до метки history-end) не показываем; «живое» состояние — не чаще раза в секунду.
+const OVERLAY_KINDS = new Set(["card", "agent", "progress", "heard", "followup", "reset", "live", "error", "quality"]);
+function openUi() {
+  if (!session) return;
+  const w = new WebSocket("ws://127.0.0.1:8787/ui");
+  let live = false;
+  let lastLive = 0;
+  const forward = (ev) => chrome.runtime.sendMessage({ target: "background", type: "overlay", ev }).catch(() => {});
+  w.onmessage = (m) => {
+    let ev;
+    try {
+      ev = JSON.parse(m.data);
+    } catch {
+      return;
+    }
+    if (ev.kind === "history-end") return void (live = true);
+    if (ev.kind === "profile") return forward(ev);
+    if (!live || !OVERLAY_KINDS.has(ev.kind)) return;
+    if (ev.kind === "live") {
+      if (Date.now() - lastLive < 1000) return;
+      lastLive = Date.now();
+    }
+    forward(ev);
+  };
+  // Сервер перезапустили — переподключаемся, пока слушаем.
+  w.onclose = () => session?.ui === w && setTimeout(openUi, 2000);
+  session.ui = w;
 }
 
 function stop(reason) {
   if (!session) return;
+  const ui = session.ui;
+  session.ui = null;
+  ui?.close();
   session.ws.close();
   session.streams.forEach((s) => s.getTracks().forEach((t) => t.stop()));
   session.ctx.close();

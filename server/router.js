@@ -208,7 +208,7 @@ export async function makeTitle(text) {
 
 // Решение из ответов судьи. route: none | card | agent. Агенту — только если для ответа нужен факт из проекта
 // (needsFact; у Haiku его нет — считаем, что нужен): «покажи экран» и «я?» не тратят вопросы агента.
-export function decide({ toMe, cardId, cardP, fits, complexity, needsFact = 1 }) {
+export function decide({ toMe, cardId, cardP, fits, complexity, needsFact = 1, kind = null }) {
   const flagged = toMe >= THRESHOLD;
   const card = flagged && fits >= THRESHOLD && cardP >= THRESHOLD ? cardId : null;
   const level = Math.round(complexity ?? 1);
@@ -218,6 +218,7 @@ export function decide({ toMe, cardId, cardP, fits, complexity, needsFact = 1 })
     route: !flagged ? "none" : card ? "card" : needsFact >= FACT_THRESHOLD ? "agent" : "none",
     complexity: level,
     agentModel: level <= 0 ? "haiku" : "sonnet",
+    kind, // вид реплики по судье: fact | opinion | action | talk — для плашки «услышал, но факт не нужен»
     scores: { toMe, fits, cardP, complexity, needsFact, cardChoice: cardId }, // выбор карточки до порога «мне ли» — для явных вопросов
   };
 }
@@ -240,6 +241,7 @@ export async function judgeJev({ key, context, last, cards, topic, mine }) {
       fits: a.card_fits?.noul ?? 0,
       complexity: a.complexity.score,
       needsFact: a.kind ? (a.kind.probabilities?.fact ?? (a.kind.choice === "fact" ? 1 : 0)) : 1,
+      kind: a.kind?.choice ?? null,
     }),
     judge: "jev",
     ms: Math.round(performance.now() - t0),
@@ -287,13 +289,17 @@ export async function judgeHaiku({ context, last, cards, topic = "", mine = fals
   };
 }
 
-export function run(cmd, args, input, { cwd, timeoutMs = 120_000 } = {}) {
+// onData — куски вывода по мере появления (потоковый режим агента: шаги видно до конца работы).
+export function run(cmd, args, input, { cwd, timeoutMs = 120_000, onData } = {}) {
   return new Promise((resolve, reject) => {
     const p = spawn(cmd, args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     let err = "";
     const timer = setTimeout(() => p.kill("SIGTERM"), timeoutMs);
-    p.stdout.on("data", (d) => (out += d));
+    p.stdout.on("data", (d) => {
+      out += d;
+      onData?.(d.toString());
+    });
     p.stderr.on("data", (d) => (err += d));
     p.on("close", (code) => {
       clearTimeout(timer);

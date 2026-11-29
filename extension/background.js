@@ -78,6 +78,8 @@ async function stop(reason) {
 async function clearListening() {
   const id = await getListening();
   if (id !== null) chrome.action.setBadgeText({ tabId: id, text: "" }).catch(() => {});
+  // Оверлей на вкладке звонка — убрать: больше не слушаем.
+  if (id !== null) chrome.tabs.sendMessage(id, { type: "overlay", ev: { kind: "stopped" } }).catch(() => {});
   await setListening(null);
 }
 
@@ -89,6 +91,8 @@ chrome.runtime.onMessage.addListener((msg) => {
   if (msg.type === "speaker") {
     fetch("http://127.0.0.1:8787/speaker", { method: "POST", body: JSON.stringify(msg.payload) }).catch(() => {});
   }
+  // Событие для оверлея — на вкладку, которую слушаем (там его рисует overlay.js).
+  if (msg.type === "overlay") getListening().then((id) => id !== null && chrome.tabs.sendMessage(id, { type: "overlay", ev: msg.ev }).catch(() => {}));
 });
 
 chrome.tabs.onRemoved.addListener(async (id) => {

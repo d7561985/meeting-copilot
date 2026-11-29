@@ -36,7 +36,7 @@ const ui = new Set();
 // События текущей встречи — новая или переоткрытая панель получает их сразу и видит ветки и стенограмму.
 let history = [];
 let lastActivity = 0;
-const KEEP_EVENTS = new Set(["line", "card", "agent", "followup", "addressee", "rename", "filed"]);
+const KEEP_EVENTS = new Set(["line", "card", "agent", "followup", "addressee", "rename", "filed", "progress"]);
 // Сколько реплик на текущей встрече — решает, отдавать ли её в базу после конца.
 let stats = { lines: 0, them: 0 };
 const filed = new Set(); // стенограммы, уже отданные агенту
@@ -60,7 +60,12 @@ const saveSettings = () => writeFileSync(SETTINGS, JSON.stringify(settings, null
 let meeting = new MeetingContext(join(ROOT, "meetings", stamp()));
 const speakerNames = new SpeakerNames();
 const seenNames = new Set();
-const pipeline = createPipeline({ cards, typesafeKey: env.TYPESAFE_API_KEY, broadcast, meeting: () => meeting, mode: settings.judgeMode });
+const pipeline = createPipeline({
+  cards, typesafeKey: env.TYPESAFE_API_KEY, broadcast, meeting: () => meeting, mode: settings.judgeMode,
+  // Время прошлых ответов агента — для «обычно ~N с» в оверлее; переживает перезапуск.
+  agentMs: settings.agentMs ?? [],
+  onAgentMs: (list) => ((settings.agentMs = list), saveSettings()),
+});
 const modeEvent = () => ({ kind: "mode", mode: pipeline.getMode() });
 // Качество распознавания: eco | best, переживает перезапуск; смена — сразу, даже посреди звонка.
 const quality = () => (QUALITY[settings.quality] ? settings.quality : DEFAULT_QUALITY);
@@ -300,6 +305,8 @@ wss.on("connection", (ws, req) => {
     ws.on("close", () => ui.delete(ws));
     ws.send(JSON.stringify({ kind: "profile", owner: profile.name, agent: profile.agentName, uiLanguage: profile.uiLanguage }));
     for (const ev of history) ws.send(JSON.stringify(ev));
+    // Конец пересылки прошлого: оверлей показывает только то, что пришло после этой метки.
+    ws.send(JSON.stringify({ kind: "history-end" }));
     ws.on("message", (raw) => {
       let msg;
       try {

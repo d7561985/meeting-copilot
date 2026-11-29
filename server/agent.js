@@ -64,20 +64,20 @@ export async function askAgent(args) {
 export const askNow = (args) => ask(args);
 
 // extra — аргументы встречи: доступ к её материалам (--add-dir) и «горячая» сессия (--resume … --fork-session).
-async function ask({ question, speaker, context, model = "sonnet", extra = [], brief = "", domains = [] }) {
+async function ask({ question, speaker, context, model = "sonnet", extra = [], brief = "", domains = [], onStep }) {
   const prompt = PROMPT.replace("{{question}}", question).replace("{{speaker}}", speaker).replace("{{context}}", context.join("\n"))
     .replace("{{meeting}}", brief ? `\n${brief}` : "");
-  return claude(["--model", model, ...extra], prompt, model, domains);
+  return claude(["--model", model, ...extra], prompt, model, domains, onStep);
 }
 
 // Уточнение владельца по ветке «вопрос → ответ». Есть сессия агента — продолжаем её, нет (была только
 // карточка из банка) — начинаем новую с вопросом и карточкой в начале.
-export async function followUp({ sessionId, question, speaker, cardText, answer, text, model = "sonnet", extra = [], dirs = [], brief = "", domains = [] }) {
+export async function followUp({ sessionId, question, speaker, cardText, answer, text, model = "sonnet", extra = [], dirs = [], brief = "", domains = [], onStep }) {
   if (sessionId) {
     const prompt = EN
       ? `${P.name} follows up on the same question: «${text}»\nAnswer just as briefly (up to 80 words), with a source: a file path or a link.`
       : `${P.name} уточняет по этому же вопросу: «${text}»\nОтветь так же коротко (до 80 слов), с источником: путь к файлу или ссылка.`;
-    return claude(["--model", model, "--resume", sessionId, ...dirs], prompt, model, domains);
+    return claude(["--model", model, "--resume", sessionId, ...dirs], prompt, model, domains, onStep);
   }
   const prompt = EN
     ? `Live call hint mode. ${P.name} (${P.role}) was asked a question and is following up.\n\n` +
@@ -99,12 +99,67 @@ export async function followUp({ sessionId, question, speaker, cardText, answer,
     `Ищи точечно (Grep/Glob, затем Read нужного куска); нет в проекте и материалах — WebSearch, ` +
     `без внутренних имён и чисел в запросе. Ответ — до 80 слов, по-русски, с источником: путь к файлу или ссылка. ` +
     `Не нашёл нигде — «Не нашёл: <что>».`;
-  return claude(["--model", model, ...extra], prompt, model, domains);
+  return claude(["--model", model, ...extra], prompt, model, domains, onStep);
 }
 
-async function claude(args, prompt, model, domains = []) {
+// Шаг агента из вызова инструмента — код для перевода в панели и оверлее и короткая подробность.
+export function stepOf(block) {
+  const i = block.input ?? {};
+  const short = (s, n = 60) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+  const rel = (p) => String(p ?? "").replace(`${AGENT_DIR}/`, "").replace(/^\/Users\/[^/]+/, "~");
+  switch (block.name) {
+    case "Skill": return { code: "step.skill", arg: short(i.skill ?? i.command, 40) };
+    case "Grep":
+    case "Glob": return { code: "step.search", arg: short(i.pattern) };
+    case "Read": return { code: "step.read", arg: short(rel(i.file_path), 70) };
+    case "WebSearch": return { code: "step.web", arg: short(i.query) };
+    case "WebFetch": {
+      let host = "";
+      try {
+        host = new URL(i.url).hostname;
+      } catch {
+        /* не адрес — без подробности */
+      }
+      return { code: "step.fetch", arg: host };
+    }
+    default: return { code: "step.other", arg: short(block.name, 30) };
+  }
+}
+
+// Потоковый режим (stream-json): каждый вызов инструмента — шаг onStep по ходу работы; начало ответа
+// («Ответ:» / «Answer:» — формат промпта) — шаг «пишет ответ». Итог — из последнего события result.
+async function claude(args, prompt, model, domains = [], onStep) {
   const t0 = performance.now();
-  const out = await run("claude", ["-p", ...args, "--output-format", "json", ...agentTools(domains)], prompt, { cwd: AGENT_DIR, timeoutMs: 180_000 });
-  const d = JSON.parse(out);
-  return { text: d.result?.trim() ?? "", ms: Math.round(performance.now() - t0), turns: d.num_turns, model, sessionId: d.session_id };
+  let buf = "";
+  let final = null;
+  let writing = false;
+  const onLine = (line) => {
+    let d;
+    try {
+      d = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (d.type === "result") final = d;
+    if (d.type !== "assistant") return;
+    for (const c of d.message?.content ?? []) {
+      if (c.type === "tool_use") onStep?.(stepOf(c));
+      if (c.type === "text" && !writing && /(^|\n)\s*\**\s*(Ответ|Answer)\s*:/i.test(c.text ?? "")) {
+        writing = true;
+        onStep?.({ code: "step.write" });
+      }
+    }
+  };
+  const onData = (chunk) => {
+    buf += chunk;
+    let nl;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      onLine(buf.slice(0, nl));
+      buf = buf.slice(nl + 1);
+    }
+  };
+  await run("claude", ["-p", ...args, "--output-format", "stream-json", "--verbose", ...agentTools(domains)], prompt, { cwd: AGENT_DIR, timeoutMs: 180_000, onData });
+  if (buf.trim()) onLine(buf);
+  if (!final) throw new Error("агент не вернул результат");
+  return { text: final.result?.trim() ?? "", ms: Math.round(performance.now() - t0), turns: final.num_turns, model, sessionId: final.session_id };
 }

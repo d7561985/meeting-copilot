@@ -21,8 +21,17 @@ const NO_MEETING = { cards: () => ({}), agentArgs: () => [], brief: () => "", we
 // Кто есть кто: модель переспрашиваем раз в GUESS_EVERY новых реплик собеседников, пока есть голоса без имени.
 export const GUESS_EVERY = 8;
 
-export function createPipeline({ cards, typesafeKey, broadcast, log = console.log, judge: judgeOverride, addressee: addresseeOverride, guess: guessOverride, agent = {}, meeting: getMeeting = () => NO_MEETING, mode = "others" }) {
+export function createPipeline({ cards, typesafeKey, broadcast, log = console.log, judge: judgeOverride, addressee: addresseeOverride, guess: guessOverride, agent = {}, meeting: getMeeting = () => NO_MEETING, mode = "others", agentMs = [], onAgentMs }) {
   let judgeMode = JUDGE_MODES.includes(mode) ? mode : "others";
+  // «Обычно ~N с» в оверлее — медиана последних ответов агента (переживает перезапуск через onAgentMs).
+  let durations = agentMs.slice(-20);
+  const typicalMs = () => (durations.length ? [...durations].sort((a, b) => a - b)[Math.floor(durations.length / 2)] : 30_000);
+  const noteMs = (ms) => {
+    durations = [...durations, ms].slice(-20);
+    onAgentMs?.(durations);
+  };
+  // Шаги агента по ходу работы — в панель и оверлей.
+  const stepTo = (threadId, role = "answer") => (s) => broadcast({ kind: "progress", threadId, role, ...s, at: Date.now() });
   const allCards = () => ({ ...cards, ...getMeeting().cards() });
   const extra = () => getMeeting().agentArgs();
   const dirsOnly = () => getMeeting().agentArgs({ fresh: true });
@@ -127,6 +136,8 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
     if (m !== meeting) return;
     const fact = d.scores?.needsFact != null && d.flagged && !d.cardId ? ` (факт ${d.scores.needsFact.toFixed(2)})` : "";
     log(`[${d.judge} ${d.ms} мс] ${d.route}${d.cardId ? " " + d.cardId : ""}${fact} ← ${line.who}: ${line.text.slice(0, 80)}`);
+    // Вопрос тебе, но факт не нужен («покажи экран», мнение) — короткая плашка: видно, что разобрали, а не пропустили.
+    if (d.route === "none" && d.flagged) broadcast({ kind: "heard", who: line.who, question: line.text, type: d.kind ?? "talk", at: Date.now() });
     if (d.route === "none") return;
     // Автоматические вопросы агенту кончились — не плодим карточки «не ответил»: одна подсказка, дальше — «↗» вручную.
     if (d.route === "agent" && ag.remaining && ag.remaining() <= 0) {
@@ -143,13 +154,14 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
     threads.set(threadId, thread);
     broadcast({ kind: "card", threadId, who: line.who, question: line.text, cardId: d.cardId, card: d.cardId ? allCards()[d.cardId] : null, decision: d, at: Date.now() });
     if (d.route !== "agent") return;
-    broadcast({ kind: "agent", threadId, state: "start", question: line.text, model: d.agentModel });
+    broadcast({ kind: "agent", threadId, state: "start", question: line.text, model: d.agentModel, typicalMs: typicalMs(), at: Date.now() });
     try {
-      const r = await ag.auto({ question: line.text, speaker: line.who, context, model: d.agentModel, extra: extra(), brief: brief(), domains: domains() });
+      const r = await ag.auto({ question: line.text, speaker: line.who, context, model: d.agentModel, extra: extra(), brief: brief(), domains: domains(), onStep: stepTo(threadId) });
       if (m !== meeting) return;
       if (r.skipped) return broadcast({ kind: "agent", threadId, state: "skipped", question: line.text, text: r.skipped, code: r.code, params: r.params });
       thread.answer = r.text;
       thread.sessionId = r.sessionId;
+      noteMs(r.ms);
       log(`[${P.agentName} ${r.model} ${r.ms} мс, ходов ${r.turns}] ${r.text.slice(0, 80)}`);
       broadcast({ kind: "agent", threadId, state: "done", question: line.text, text: r.text, ms: r.ms, model: r.model });
     } catch (e) {
@@ -200,7 +212,7 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
       if (!t || !text?.trim()) return broadcast({ kind: "error", code: "err.noThread", text: "уточнение: ветка не найдена — возможно, началась новая встреча" });
       const m = meeting;
       broadcast({ kind: "followup", threadId, role: "me", text, at: Date.now() });
-      broadcast({ kind: "followup", threadId, role: "agent", state: "start" });
+      broadcast({ kind: "followup", threadId, role: "agent", state: "start", typicalMs: typicalMs(), at: Date.now() });
       try {
         const r = await ag.followUp({
           sessionId: t.sessionId,
@@ -213,10 +225,12 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
           dirs: dirsOnly(),
           brief: brief(),
           domains: domains(),
+          onStep: stepTo(threadId, "followup"),
         });
         if (m !== meeting) return;
         t.sessionId = r.sessionId ?? t.sessionId;
         t.answer = r.text;
+        noteMs(r.ms);
         log(`[уточнение ${r.ms} мс] ${text.slice(0, 60)} → ${r.text.slice(0, 60)}`);
         broadcast({ kind: "followup", threadId, role: "agent", state: "done", text: r.text, ms: r.ms, at: Date.now() });
       } catch (e) {
@@ -249,13 +263,14 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
       threads.set(threadId, thread);
       const decision = { judge: "вручную", ms, scores: { toMe: 1 } };
       broadcast({ kind: "card", threadId, who, question, cardId, card: cardId ? allCards()[cardId] : null, decision, manual: true, at: Date.now() });
-      broadcast({ kind: "agent", threadId, state: "start", question, model: "sonnet" });
+      broadcast({ kind: "agent", threadId, state: "start", question, model: "sonnet", typicalMs: typicalMs(), at: Date.now() });
       log(`[вручную] агенту: ${question.slice(0, 80)}${cardId ? " · карточка " + cardId : ""}`);
       try {
-        const r = await ag.now({ question, speaker: who, context, model: "sonnet", extra: extra(), brief: brief(), domains: domains() });
+        const r = await ag.now({ question, speaker: who, context, model: "sonnet", extra: extra(), brief: brief(), domains: domains(), onStep: stepTo(threadId) });
         if (m !== meeting) return;
         thread.answer = r.text;
         thread.sessionId = r.sessionId;
+        noteMs(r.ms);
         log(`[${P.agentName} вручную ${r.ms} мс] ${r.text.slice(0, 80)}`);
         broadcast({ kind: "agent", threadId, state: "done", question, text: r.text, ms: r.ms, model: r.model });
       } catch (e) {

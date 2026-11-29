@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_name__",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "__MSG_description__",
   "permissions": [
     "sidePanel",
@@ -29,7 +29,9 @@
         "https://meet.google.com/*"
       ],
       "js": [
-        "meet-names.js"
+        "i18n.js",
+        "meet-names.js",
+        "overlay.js"
       ],
       "run_at": "document_idle"
     }

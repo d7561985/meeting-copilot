@@ -27,6 +27,7 @@ Chrome side panel: the current question large, the answer, follow-ups, "earlier 
 ## What it does
 
 - **The question to you, large.** Who asked, where the answer comes from (Bank · A4, Meeting · M3, or the agent's name), a one-line answer, reasons, a fact. Below — Earlier in the meeting: click to bring a past question back up.
+- **Overlay over Meet.** On the call page itself (not only in the side panel): the question to you with a pulsing dot, the agent's live steps — searching the project, reading a file, searching the web, writing the answer — with elapsed time against "usually ~N s" (the median of your past answers), then the answer large with reasons and the source. A bank card appears instantly; "not found" is said plainly; a question to you that needs no fact ("can you share your screen?") gets a 4-second chip, so you can see it was heard. Idle — a small draggable pill. Off — in Settings. The agent runs in streaming mode (`claude -p --output-format stream-json`), so the steps are real.
 - **Follow-ups.** Under the answer there is a field to ask the agent more: it continues the same agent session (`claude -p --resume`), so the agent remembers the files it has read.
 - **Ask the agent explicitly.** «↗» next to any transcript line, including yours, or the ask field at the bottom — answered right away, outside the queue and the limit.
 - **Judge mode:** Manual — the judge stays silent; Others — judges their lines; All — yours too, asking "do you need a reference right now".
