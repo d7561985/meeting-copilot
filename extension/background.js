@@ -95,6 +95,37 @@ chrome.runtime.onMessage.addListener((msg) => {
   if (msg.type === "overlay") getListening().then((id) => id !== null && chrome.tabs.sendMessage(id, { type: "overlay", ev: msg.ev }).catch(() => {}));
 });
 
+// Скриншот вкладки звонка — кнопкой в панели, в оверлее или клавишей. Снимаем видимую часть той вкладки, которую
+// слушаем (право activeTab — от клика по иконке на ней), и отдаём серверу: он кладёт картинку в стенограмму.
+async function shot() {
+  const id = await getListening();
+  if (id === null) return { error: "shot.notListening" };
+  const tab = await chrome.tabs.get(id).catch(() => null);
+  if (!tab?.active) return { error: "shot.notVisible" };
+  try {
+    const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 85 });
+    const blob = await (await fetch(url)).blob();
+    const r = await fetch("http://127.0.0.1:8787/shot", { method: "POST", body: blob });
+    if (!r.ok) return { error: "shot.failed", detail: `${r.status} ${await r.text()}` };
+    return { ok: true, ...(await r.json()) };
+  } catch (e) {
+    report(`скриншот: ${e.message}`);
+    return { error: "shot.failed", detail: e.message };
+  }
+}
+// Ошибку скриншота показываем там, откуда его не видно иначе, — в оверлее на вкладке звонка.
+const shotError = async (r) => {
+  const id = await getListening();
+  if (r.error && id !== null) chrome.tabs.sendMessage(id, { type: "overlay", ev: { kind: "shot-error", code: r.error, detail: r.detail } }).catch(() => {});
+  return r;
+};
+chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+  if (msg.target !== "background" || msg.type !== "shot") return;
+  shot().then(shotError).then(reply);
+  return true;
+});
+chrome.commands.onCommand.addListener((cmd) => cmd === "take-shot" && shot().then(shotError));
+
 chrome.tabs.onRemoved.addListener(async (id) => {
   if (id === (await getListening())) stop("вкладка закрыта");
 });

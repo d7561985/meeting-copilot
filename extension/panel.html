@@ -103,6 +103,10 @@
   </section>
 
   <form id="askForm" class="askbar">
+    <!-- Большая кнопка: скриншот вкладки звонка в стенограмму (только в плагине). -->
+    <button type="button" id="shotBtn" class="shot-btn" hidden data-i18n-aria="shot" data-i18n-title="shot.title">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2.2l1.4-2h5.8l1.4 2h2.2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.6"/></svg>
+    </button>
     <input id="askInput">
     <button class="btn primary" data-i18n="ask">Спросить</button>
   </form>
@@ -110,7 +114,9 @@
     <button id="ctxOpen" class="ctx-btn"><span id="ctxDot" class="dot"></span><span id="ctxLabel"></span></button>
     <button id="histOpen" class="link" data-i18n="hist">Встречи</button>
     <span id="conn" class="conn off"></span>
-    <a class="dl" href="http://127.0.0.1:8787/transcript" download data-i18n="download">скачать .md</a>
+    <!-- Выгрузка текущей встречи: один HTML со скриншотами внутри или ZIP (.md и папка скриншотов). -->
+    <a class="dl" href="http://127.0.0.1:8787/transcript.html" download data-i18n="dl.html" data-i18n-title="dl.html.title">HTML</a>
+    <a class="dl" href="http://127.0.0.1:8787/transcript.zip" download data-i18n="dl.zip" data-i18n-title="dl.zip.title">ZIP</a>
   </footer>
   <script src="i18n.js"></script>
   <script src="panel.js"></script>

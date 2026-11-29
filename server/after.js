@@ -3,7 +3,7 @@
 // узко: запись только в папки базы, Bash — только её скрипты; интернета нет. Кошелёк — подписка (claude -p).
 // Настройки — только проекта (--setting-sources project): разрешения из глобальных настроек Claude Code владельца
 // (например, Bash(xargs:*)) сюда не подмешиваются. CLAUDE.md проекта агент читает сам — так сказано в промпте.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { profile as P } from "./profile.js";
 import { run } from "./router.js";
@@ -21,9 +21,14 @@ const GUARD = {
 
 export function fileRequest({ transcript, materials = null }) {
   const a = P.afterMeeting;
+  // Скриншоты встречи (строки 📷) — картинки в папке рядом со стенограммой; агент открывает их Read.
+  const shots = transcript.replace(/\.md$/, "");
+  const shotNote = existsSync(shots)
+    ? `\n${P.lang === "en" ? `The transcript has screenshots (lines with 📷, images in ${shots}) — open them with Read: slides often carry numbers and decisions.` : `В стенограмме есть скриншоты (строки с 📷, картинки в ${shots}) — открой их Read: на слайдах бывают цифры и решения.`}`
+    : "";
   const prompt =
     a.prompt.replaceAll("{{transcript}}", transcript).replaceAll("{{materials}}", materials ?? "—").replaceAll("{{owner}}", P.name) +
-    `\n\n${GUARD[P.lang]}`;
+    `\n\n${GUARD[P.lang]}${shotNote}`;
   const bashAllowed = a.allow.some((t) => t.startsWith("Bash("));
   const args = ["-p", "--model", a.model, "--output-format", "json", "--permission-mode", "dontAsk", "--strict-mcp-config",
     "--setting-sources", "project",

@@ -63,7 +63,7 @@ async function start(streamId) {
 
 // События для оверлея на странице звонка — тот же поток, что видит панель, пока идёт прослушивание.
 // Прошлое (до метки history-end) не показываем; «живое» состояние — не чаще раза в секунду.
-const OVERLAY_KINDS = new Set(["card", "agent", "progress", "heard", "followup", "reset", "live", "error", "quality"]);
+const OVERLAY_KINDS = new Set(["card", "agent", "progress", "heard", "followup", "reset", "live", "error", "quality", "shot"]);
 function openUi() {
   if (!session) return;
   const w = new WebSocket("ws://127.0.0.1:8787/ui");

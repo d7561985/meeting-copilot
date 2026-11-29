@@ -10,6 +10,9 @@
     backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4); border: 1px solid rgba(255,255,255,.12);
     box-shadow: 0 8px 24px rgba(0,0,0,.35); float: right; cursor: grab; user-select: none; }
   .pill:active { cursor: grabbing; }
+  .cam { width: 30px; height: 30px; margin: -4px 0 -4px -6px; border-radius: 50%; border: 0; background: #0a84ff; color: #fff; display: grid; place-items: center; cursor: pointer; flex: none; }
+  .cam:hover { filter: brightness(1.12); } .cam:active { transform: scale(.92); }
+  .cam:focus-visible { outline: 2px solid #64d2ff; outline-offset: 2px; }
   .pill .last { color: #a1a1a6; max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .wave { display: inline-flex; gap: 2px; align-items: center; height: 12px; }
   .wave b { width: 3px; height: 100%; border-radius: 2px; background: #30d158; animation: wv 1s ease-in-out infinite; }
@@ -131,7 +134,7 @@
   function render() {
     const b = box();
     if (!b) return;
-    const pill = `<div class="pill ${paused ? "paused" : ""}" title="${esc(tr("ov.drag"))}"><span class="wave"><b></b><b></b><b></b><b></b></span><b>Copilot</b><span>${esc(tr(paused ? "ov.paused" : "ov.listening"))}</span>${lastAnswer && !current ? `<span class="last">· ${esc(tr("ov.last", lastAnswer))}</span>` : ""}</div>`;
+    const pill = `<div class="pill ${paused ? "paused" : ""}" title="${esc(tr("ov.drag"))}"><button class="cam" title="${esc(tr("shot.title"))}" aria-label="${esc(tr("shot"))}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2.2l1.4-2h5.8l1.4 2h2.2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.6"/></svg></button><span class="wave"><b></b><b></b><b></b><b></b></span><b>Copilot</b><span>${esc(tr(paused ? "ov.paused" : "ov.listening"))}</span>${lastAnswer && !current ? `<span class="last">· ${esc(tr("ov.last", lastAnswer))}</span>` : ""}</div>`;
     const t = current != null ? threads.get(current) : null;
     let card = "";
     if (t) {
@@ -160,6 +163,10 @@
       render();
     });
     drag(b.querySelector(".pill"));
+    // Камера в плашке — скриншот вкладки звонка; нажатие не двигает плашку.
+    const cam = b.querySelector(".cam");
+    cam?.addEventListener("pointerdown", (e) => e.stopPropagation());
+    cam?.addEventListener("click", () => chrome.runtime.sendMessage({ target: "background", type: "shot" }).catch(() => {}));
     progress();
   }
 
@@ -274,6 +281,12 @@
       case "heard":
         mount();
         return showChip(esc(tr("heard", whoLabel(ev.who), ev.question.length > 90 ? `${ev.question.slice(0, 90)}…` : ev.question, tr(`kind.${ev.type}`))).replace(/^([^·]+)·/, "<b>$1</b>·"));
+      case "shot":
+        mount();
+        return showChip(esc(tr("shot.saved", new Date(ev.at).toTimeString().slice(0, 8))), 1800);
+      case "shot-error":
+        mount();
+        return showChip(esc(tr(ev.code, ev.detail ?? "")), 5000);
       case "error":
         if (ev.code === "skip.limitReached") showChip(esc(tr(ev.code, ...(ev.params ?? []))), 8000);
         return;

@@ -72,9 +72,15 @@ export class Transcript {
     this.flush();
   }
 
+  // Папка скриншотов встречи — рядом с файлом: transcripts/<встреча>/ для transcripts/<встреча>.md.
+  shotsDir() {
+    return this.path ? this.path.replace(/\.md$/, "") : null;
+  }
+
   format(ev) {
     const t = clock(new Date(ev.at ?? Date.now()));
     const quote = (s) => s.split("\n").map((l) => `> ${l}`).join("\n");
+    if (ev.kind === "shot") return `[${t}] 📷 ![${EN ? "Screenshot" : "Скриншот"} ${t}](${ev.rel})\n\n`;
     if (ev.kind === "card") {
       const d = ev.decision;
       return `> ${T.toMe} (${d.scores.toMe.toFixed(2)}, ${d.judge} ${d.ms} ${T.ms}) · ${ev.cardId ? `${T.card} ${ev.cardId}` : T.noCard}\n\n` +
@@ -147,9 +153,10 @@ export class Transcript {
   static header(path) {
     const body = readFileSync(path, "utf-8");
     const m = body.match(/^# (.*?) — (\d\d)\.(\d\d)\.(\d{4}) (\d\d:\d\d)/);
-    const lines = (body.match(/^\[\d\d:\d\d:\d\d\] /gm) ?? []).length;
+    const shots = (body.match(/^\[\d\d:\d\d:\d\d\] 📷 /gm) ?? []).length;
+    const lines = (body.match(/^\[\d\d:\d\d:\d\d\] /gm) ?? []).length - shots;
     const title = m?.[1] ?? "";
-    return { title, generic: /^(Встреча|Meeting)$/.test(title), date: m ? `${m[4]}-${m[3]}-${m[2]} ${m[5]}` : "", lines };
+    return { title, generic: /^(Встреча|Meeting)$/.test(title), date: m ? `${m[4]}-${m[3]}-${m[2]} ${m[5]}` : "", lines, shots };
   }
 
   read() {

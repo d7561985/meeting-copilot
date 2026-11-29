@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_name__",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "__MSG_description__",
   "permissions": [
     "sidePanel",
@@ -36,5 +36,14 @@
       "run_at": "document_idle"
     }
   ],
-  "default_locale": "en"
+  "default_locale": "en",
+  "commands": {
+    "take-shot": {
+      "suggested_key": {
+        "default": "Alt+Shift+S",
+        "mac": "Command+Shift+S"
+      },
+      "description": "__MSG_cmdShot__"
+    }
+  }
 }

@@ -3,7 +3,8 @@
 //   node index.js            — обычный режим
 //   node index.js --replay   — прогон записи из профиля (replay) вместо звука — проверка без Deepgram
 import { createServer } from "node:http";
-import { readFileSync, readdirSync, existsSync, realpathSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { renderHtml, zipMeeting } from "./export.js";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
@@ -36,7 +37,7 @@ const ui = new Set();
 // События текущей встречи — новая или переоткрытая панель получает их сразу и видит ветки и стенограмму.
 let history = [];
 let lastActivity = 0;
-const KEEP_EVENTS = new Set(["line", "card", "agent", "followup", "addressee", "rename", "filed", "progress"]);
+const KEEP_EVENTS = new Set(["line", "card", "agent", "followup", "addressee", "rename", "filed", "progress", "shot"]);
 // Сколько реплик на текущей встрече — решает, отдавать ли её в базу после конца.
 let stats = { lines: 0, them: 0 };
 const filed = new Set(); // стенограммы, уже отданные агенту
@@ -246,6 +247,34 @@ const http = createServer((req, res) => {
     });
     return;
   }
+  // Скриншот вкладки звонка от плагина (JPEG): в папку встречи, строкой в стенограмму на эту секунду.
+  if (req.url === "/shot" && req.method === "POST") {
+    if (!transcript.path) return res.writeHead(409, { "Content-Type": "text/plain; charset=utf-8" }).end("встреча ещё не началась");
+    const chunks = [];
+    let size = 0;
+    req.on("data", (d) => {
+      size += d.length;
+      if (size > 15 * 1024 * 1024) return req.destroy();
+      chunks.push(d);
+    });
+    req.on("end", () => {
+      const buf = Buffer.concat(chunks);
+      if (buf[0] !== 0xff || buf[1] !== 0xd8) return res.writeHead(400).end(); // только JPEG
+      const dir = transcript.shotsDir();
+      mkdirSync(dir, { recursive: true });
+      const d = new Date();
+      const p2 = (n) => String(n).padStart(2, "0");
+      const base = `${p2(d.getHours())}-${p2(d.getMinutes())}-${p2(d.getSeconds())}`;
+      let name = `${base}.jpg`;
+      for (let i = 2; existsSync(join(dir, name)); i++) name = `${base}-${i}.jpg`;
+      writeFileSync(join(dir, name), buf);
+      const stamp = dir.split("/").pop();
+      console.log(`[status] скриншот: ${stamp}/${name} (${Math.round(buf.length / 1024)} КБ)`);
+      broadcast({ kind: "shot", rel: `${stamp}/${name}`, url: `/meetings/${stamp}/${name}`, at: d.getTime() });
+      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ rel: `${stamp}/${name}` }));
+    });
+    return;
+  }
   if (req.url === "/new-meeting" && req.method === "POST") {
     newMeeting("кнопка", "button");
     return res.writeHead(204).end();
@@ -270,12 +299,35 @@ const http = createServer((req, res) => {
     return res.end(JSON.stringify(list));
   }
   // Стенограмма встречи из истории — по имени файла из списка (не путь: ../ не пройдёт).
-  const tm = req.url.match(/^\/meetings\/(\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\.md)$/);
-  if (tm) {
-    const f = join(ROOT, "transcripts", tm[1]);
+  // Скриншот встречи: /meetings/<встреча>/<чч-мм-сс>.jpg — только по шаблону имени.
+  const im = req.url.match(/^\/meetings\/(\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d)\/([\w-]+\.(?:jpe?g|png))$/);
+  if (im) {
+    const f = join(ROOT, "transcripts", im[1], im[2]);
     if (!existsSync(f)) return res.writeHead(404).end();
-    res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+    res.writeHead(200, { "Content-Type": /png$/.test(im[2]) ? "image/png" : "image/jpeg" });
     return res.end(readFileSync(f));
+  }
+  // Встреча из истории: .md — текстом; .html — один файл со скриншотами внутри; .zip — .md и папка скриншотов.
+  // /transcript.html и /transcript.zip — то же для текущей встречи.
+  const tm = req.url.match(/^\/meetings\/(\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d)\.(md|html|zip)$/) ??
+    (/^\/transcript\.(html|zip)$/.test(req.url) && transcript.path ? [null, transcript.path.split("/").pop().replace(/\.md$/, ""), req.url.split(".").pop()] : null);
+  if (tm) {
+    const f = join(ROOT, "transcripts", `${tm[1]}.md`);
+    if (!existsSync(f)) return res.writeHead(404).end();
+    if (f === transcript.path) transcript.read(); // дописать очередь перед выгрузкой
+    if (tm[2] === "md") {
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+      return res.end(readFileSync(f));
+    }
+    // Имя файла — по названию встречи: «План релиза — 2026-11-29 12-00.html».
+    const h = Transcript.header(f);
+    const nice = `${(h.generic ? "" : `${h.title} — `)}${h.date.replace(":", "-")}`.replace(/[\\/:*?"<>|]/g, " ").trim() || tm[1];
+    const body = tm[2] === "html" ? Buffer.from(renderHtml(f)) : zipMeeting(f);
+    res.writeHead(200, {
+      "Content-Type": tm[2] === "html" ? "text/html; charset=utf-8" : "application/zip",
+      "Content-Disposition": `attachment; filename="${tm[1]}.${tm[2]}"; filename*=UTF-8''${encodeURIComponent(`${nice}.${tm[2]}`)}`,
+    });
+    return res.end(body);
   }
   // Стенограмма последней сессии файлом. Чужая страница скачать может, а прочитать — нет (нет CORS).
   if (req.url === "/transcript") {

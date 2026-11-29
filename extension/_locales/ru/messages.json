@@ -1,11 +1,37 @@
 {
-  "name": { "message": "Meeting copilot" },
-  "description": { "message": "Слушает вкладку звонка и микрофон, показывает подсказки от локального сервера." },
-  "actionTitle": { "message": "Copilot: слушать эту вкладку" },
-  "micTitle": { "message": "Copilot: микрофон" },
-  "micHeading": { "message": "Доступ к микрофону" },
-  "micText": { "message": "Copilot слушает микрофон, чтобы отличать твою речь от речи собеседников. Звук уходит только на локальный сервер на этом компьютере, оттуда — в Deepgram." },
-  "micButton": { "message": "Разрешить микрофон" },
-  "micDone": { "message": "Готово. Закрой вкладку и снова нажми иконку плагина на вкладке звонка." },
-  "micFailed": { "message": "Не вышло: $ERR$", "placeholders": { "err": { "content": "$1" } } }
+  "name": {
+    "message": "Meeting copilot"
+  },
+  "description": {
+    "message": "Слушает вкладку звонка и микрофон, показывает подсказки от локального сервера."
+  },
+  "actionTitle": {
+    "message": "Copilot: слушать эту вкладку"
+  },
+  "micTitle": {
+    "message": "Copilot: микрофон"
+  },
+  "micHeading": {
+    "message": "Доступ к микрофону"
+  },
+  "micText": {
+    "message": "Copilot слушает микрофон, чтобы отличать твою речь от речи собеседников. Звук уходит только на локальный сервер на этом компьютере, оттуда — в Deepgram."
+  },
+  "micButton": {
+    "message": "Разрешить микрофон"
+  },
+  "micDone": {
+    "message": "Готово. Закрой вкладку и снова нажми иконку плагина на вкладке звонка."
+  },
+  "micFailed": {
+    "message": "Не вышло: $ERR$",
+    "placeholders": {
+      "err": {
+        "content": "$1"
+      }
+    }
+  },
+  "cmdShot": {
+    "message": "Скриншот звонка в стенограмму"
+  }
 }

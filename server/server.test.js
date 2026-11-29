@@ -489,3 +489,35 @@ test("конвейер: шаги агента — событиями progress; �
   const heard = events.find((e) => e.kind === "heard");
   assert.deepEqual([heard.type, heard.question], ["action", "Покажи экран, пожалуйста"]);
 });
+
+test("скриншоты и выгрузка: строка 📷 в стенограмме; HTML — один файл с картинкой внутри; ZIP — .md и папка", async () => {
+  const { Transcript } = await import("./transcript.js");
+  const { renderHtml, zipMeeting } = await import("./export.js");
+  const { mkdtempSync, mkdirSync, writeFileSync, readFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { execFileSync } = await import("node:child_process");
+  const dir = mkdtempSync(`${tmpdir()}/shot-`);
+  const tr = new Transcript(dir);
+  const path = tr.start("План релиза");
+  const stamp = path.split("/").pop().replace(/\.md$/, "");
+  tr.record({ kind: "line", id: 1, who: "Ольга", how: "captions", text: "Вот слайд с цифрами <b>", at: 0 });
+  tr.record({ kind: "addressee", lineId: 1, to: "Я" });
+  mkdirSync(tr.shotsDir());
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]);
+  writeFileSync(`${tr.shotsDir()}/12-00-05.jpg`, jpeg);
+  tr.record({ kind: "shot", rel: `${stamp}/12-00-05.jpg`, at: new Date(2026, 10, 29, 12, 0, 5).getTime() });
+  tr.finish();
+  const md = readFileSync(path, "utf-8");
+  assert.match(md, /\[12:00:05\] 📷 !\[Скриншот 12:00:05\]\(.+\/12-00-05\.jpg\)/);
+  const h = Transcript.header(path);
+  assert.deepEqual([h.title, h.lines, h.shots], ["План релиза", 1, 1]);
+  const html = renderHtml(path);
+  assert.match(html, /<img src="data:image\/jpeg;base64,\/9j\/4AECA/, "картинка внутри файла");
+  assert.match(html, /<b>Ольга<\/b> <span class="to">→ Я<\/span> Вот слайд с цифрами &lt;b&gt;/, "текст экранирован");
+  const zipPath = `${dir}/out.zip`;
+  writeFileSync(zipPath, zipMeeting(path));
+  const list = execFileSync("unzip", ["-l", zipPath], { encoding: "utf-8" });
+  assert.match(list, new RegExp(`${stamp}\\.md`));
+  assert.match(list, new RegExp(`${stamp}/12-00-05\\.jpg`));
+  execFileSync("unzip", ["-tq", zipPath]); // архив целый: CRC сходятся
+});

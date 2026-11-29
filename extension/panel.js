@@ -59,6 +59,7 @@ function render(ev) {
     case "rename": return onRename(ev);
     case "filed": return onFiled(ev);
     case "progress": return onProgress(ev);
+    case "shot": return onShot(ev);
     case "heard": return flashHint(tr("heard", whoLabel(ev.who), ev.question.length > 90 ? `${ev.question.slice(0, 90)}…` : ev.question, tr(`kind.${ev.type}`)));
   }
 }
@@ -313,6 +314,27 @@ function resetView() {
 function onLine(ev) {
   if (ev.channel !== 0) state.lastThem = { who: whoLabel(ev.who), at: Date.now() };
   addLine(whoLabel(ev.who), ev.text, ev.channel === 0 ? "me" : "", ev.id, ev);
+}
+
+// Скриншот в стенограмме — миниатюра на его секунду; клик — крупно в новой вкладке.
+function onShot(ev) {
+  const li = el("li", "shot");
+  const time = new Date(ev.at).toTimeString().slice(0, 8);
+  const a = el("a");
+  a.href = `${HTTP}${ev.url}`;
+  a.target = "_blank";
+  a.rel = "noopener";
+  const img = el("img");
+  img.src = `${HTTP}${ev.url}`;
+  img.alt = `${tr("shot")} ${time}`;
+  img.loading = "lazy";
+  a.append(img);
+  li.append(el("span", "who", `📷 ${time}`), a);
+  const log = $("log");
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  log.append(li);
+  if (atBottom) log.scrollTop = log.scrollHeight;
+  if (Date.now() - ev.at < 5000) flashHint(tr("shot.saved", time));
 }
 
 // Прошлая встреча уходит в базу знаний агента: начало, итог (первая строка отчёта) или ошибка.
@@ -617,9 +639,21 @@ async function openHistory(on) {
       a.rel = "noopener";
       const [d, t] = m.date.split(" ");
       const meta = [`${d.split("-").reverse().slice(0, 2).join(".")} ${t}`, tr("hist.lines", m.lines)];
+      if (m.shots) meta.push(tr("hist.shots", m.shots));
       if (m.current) meta.push(tr("hist.current"));
       if (m.filed) meta.push(`${tr("hist.filed")} ✓`);
-      li.append(a, el("div", "meta", meta.join(" · ")));
+      // Выгрузка этой встречи: HTML (один файл со скриншотами) и ZIP (.md и папка скриншотов).
+      const dls = el("span", "dls");
+      for (const [kind, label, title] of [["html", "dl.html", "dl.html.title"], ["zip", "dl.zip", "dl.zip.title"]]) {
+        const d = el("a", null, tr(label));
+        d.href = `${HTTP}/meetings/${m.file.replace(/\.md$/, "")}.${kind}`;
+        d.title = tr(title);
+        d.setAttribute("download", "");
+        dls.append(d);
+      }
+      const metaEl = el("div", "meta", meta.join(" · "));
+      metaEl.append(dls);
+      li.append(a, metaEl);
       return li;
     }),
   );
@@ -643,6 +677,18 @@ $("setBtn").addEventListener("click", () => openSettings($("setSheet").hidden));
 $("setClose").addEventListener("click", () => openSettings(false));
 document.addEventListener("keydown", (e) => e.key === "Escape" && !$("setSheet").hidden && openSettings(false));
 for (const b of document.querySelectorAll(".qual button")) b.addEventListener("click", () => send({ type: "quality", quality: b.dataset.quality }));
+// Скриншот — только в плагине: снимает фон (captureVisibleTab), ошибка — подсказкой.
+if (globalThis.chrome?.runtime?.sendMessage) {
+  $("shotBtn").hidden = false;
+  $("shotBtn").addEventListener("click", async () => {
+    const b = $("shotBtn");
+    b.classList.remove("flash");
+    void b.offsetWidth;
+    b.classList.add("flash");
+    const r = await chrome.runtime.sendMessage({ target: "background", type: "shot" }).catch((e) => ({ error: "shot.failed", detail: e.message }));
+    if (r?.error) flashHint(tr(r.error, r.detail ?? ""));
+  });
+}
 // Оверлей на странице Meet — только в плагине (на странице /panel chrome.storage нет).
 if (globalThis.chrome?.storage?.local) {
   $("ovRow").hidden = false;

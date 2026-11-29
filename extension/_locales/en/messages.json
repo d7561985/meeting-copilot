@@ -1,11 +1,37 @@
 {
-  "name": { "message": "Meeting copilot" },
-  "description": { "message": "Listens to the call tab and microphone and shows hints from a local server." },
-  "actionTitle": { "message": "Copilot: listen to this tab" },
-  "micTitle": { "message": "Copilot: microphone" },
-  "micHeading": { "message": "Microphone access" },
-  "micText": { "message": "Copilot listens to the microphone to tell your speech from the other people's. Audio goes only to the local server on this computer, and from there to Deepgram." },
-  "micButton": { "message": "Allow microphone" },
-  "micDone": { "message": "Done. Close this tab and click the extension icon on the call tab again." },
-  "micFailed": { "message": "Did not work: $ERR$", "placeholders": { "err": { "content": "$1" } } }
+  "name": {
+    "message": "Meeting copilot"
+  },
+  "description": {
+    "message": "Listens to the call tab and microphone and shows hints from a local server."
+  },
+  "actionTitle": {
+    "message": "Copilot: listen to this tab"
+  },
+  "micTitle": {
+    "message": "Copilot: microphone"
+  },
+  "micHeading": {
+    "message": "Microphone access"
+  },
+  "micText": {
+    "message": "Copilot listens to the microphone to tell your speech from the other people's. Audio goes only to the local server on this computer, and from there to Deepgram."
+  },
+  "micButton": {
+    "message": "Allow microphone"
+  },
+  "micDone": {
+    "message": "Done. Close this tab and click the extension icon on the call tab again."
+  },
+  "micFailed": {
+    "message": "Did not work: $ERR$",
+    "placeholders": {
+      "err": {
+        "content": "$1"
+      }
+    }
+  },
+  "cmdShot": {
+    "message": "Screenshot of the call into the transcript"
+  }
 }
