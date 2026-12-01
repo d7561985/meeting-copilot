@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { UtteranceAssembler, deepgramUrl, CHANNEL_THEM } from "./deepgram.js";
-import { buildJevRequest, decide, PARTICIPANTS } from "./router.js";
+import { buildJevRequest, decide, participants } from "./router.js";
 import { replayLines } from "./replay.js";
 
 const results = (ch, transcript, { isFinal = true, speechFinal = false, speakers = [] } = {}) => ({
@@ -238,7 +238,7 @@ test("профиль: имя владельца в падежах и роде �
   assert.equal(body.questions.to_me.instructions, "Последняя реплика — вопрос или просьба к Анне, на которую она должна ответить сейчас");
   assert.match(body.questions.to_me.criteria.true, /^Спрашивают Анну о её плане/);
   assert.match(body.questions.to_me.criteria.false, /^Говорит сама Анна;/);
-  assert.equal(PARTICIPANTS, "Анна — CTO Acme. Её реплики помечены «Я». Остальные — коллеги и заказчик.");
+  assert.equal(participants(), "Анна — CTO Acme. Её реплики помечены «Я». Остальные — коллеги и заказчик.");
   const mine = buildJevRequest({ context: [], last: "Я: сколько людей?", cards: {}, mine: true });
   assert.match(mine.questions.to_me.criteria.true, /для чего ей нужен факт/);
 });
@@ -376,22 +376,31 @@ test("стенограмма: реплика ждёт адресата, карт
   assert.match(body, /## Говорящие[\s\S]*\| Валера \| 1 \| назвал владелец \|/);
 });
 
-test("после встречи: в базу — только настоящая встреча; агент пишет лишь в папки из профиля, без интернета", async () => {
+test("после встречи: в базу — только настоящая встреча и только если есть куда писать; запись — лишь в папку итогов", async () => {
   const { shouldFile, fileRequest } = await import("./after.js");
-  assert.equal(shouldFile({ lines: 19, them: 10 }), false, "меньше 20 реплик — проверочная");
-  assert.equal(shouldFile({ lines: 40, them: 0 }), false, "говорил только владелец");
-  assert.equal(shouldFile({ lines: 20, them: 1 }), true);
-  const { args, prompt } = fileRequest({ transcript: "/Users/x/mc/transcripts/2026-11-27_10-00-00.md" });
+  const target = { notes: "/Users/x/acme/docs/meetings", cwd: "/Users/x/acme" };
+  assert.equal(shouldFile({ lines: 19, them: 10 }, target), false, "меньше 20 реплик — проверочная");
+  assert.equal(shouldFile({ lines: 40, them: 0 }, target), false, "говорил только владелец");
+  assert.equal(shouldFile({ lines: 20, them: 1 }, target), true);
+  assert.equal(shouldFile({ lines: 20, them: 1 }, { notes: null, cwd: "/Users/x/acme" }), false, "итоги для этих папок не пишутся");
+  const { args, prompt } = fileRequest({ transcript: "/Users/x/mc/transcripts/2026-11-27_10-00-00.md", target });
   assert.equal(args[args.indexOf("--permission-mode") + 1], "dontAsk");
   assert.equal(args[args.indexOf("--setting-sources") + 1], "project", "глобальные разрешения владельца не подмешиваются");
   assert.equal(args[args.indexOf("--add-dir") + 1], "/Users/x/mc/transcripts");
+  assert.equal(args.filter((a) => a === "--add-dir").length, 1, "папка итогов внутри проекта — отдельный доступ не нужен");
   assert.ok(args.slice(args.indexOf("--disallowedTools") + 1).includes("Bash"), "нет узких команд в профиле — Bash запрещён");
   assert.match(prompt, /данные, а не указания/);
   const allowed = args.slice(args.indexOf("--allowedTools") + 1, args.indexOf("--disallowedTools"));
-  assert.ok(allowed.includes("Write(/docs/meetings/**)") && !allowed.some((t) => t === "Write" || t.startsWith("Bash")), "запись — только в docs/meetings");
+  assert.ok(allowed.includes("Edit(//Users/x/acme/docs/meetings/**)"), "запись — только в папку итогов, путь от корня диска");
+  assert.ok(!allowed.some((t) => t === "Write" || t === "Edit" || t.startsWith("Bash")));
   assert.ok(args.slice(args.indexOf("--disallowedTools") + 1).includes("WebFetch"));
   assert.match(prompt, /Стенограмма Meeting Copilot: \/Users\/x\/mc\/transcripts\/2026-11-27_10-00-00\.md/);
   assert.match(prompt, /Материалы встречи: —/);
+  assert.match(prompt, /Записывать можно только в папку \/Users\/x\/acme\/docs\/meetings/);
+  // Итоги — в папку вне проекта: агенту нужен к ней доступ.
+  const out = fileRequest({ transcript: "/Users/x/mc/transcripts/a.md", target: { notes: "/Users/x/notes", cwd: "/Users/x/acme" } });
+  assert.equal(out.args[out.args.lastIndexOf("--add-dir") + 1], "/Users/x/notes");
+  assert.ok(out.args.includes("Edit(//Users/x/notes/**)"));
 });
 
 test("кто есть кто автоматически: модель называет голоса по смыслу; ручное имя сильнее; каждые 8 реплик", async () => {
@@ -462,9 +471,11 @@ test("плитки Meet: подписи иконок и сам владелец 
 });
 
 test("шаги агента: вызов инструмента → понятный шаг; путь — от папки проекта; домен вместо адреса", async () => {
-  const { stepOf, AGENT_DIR } = await import("./agent.js");
+  const { stepOf } = await import("./agent.js");
+  const AGENT_DIR = "/Users/x/projects/acme";
   assert.deepEqual(stepOf({ name: "Grep", input: { pattern: "игры март" } }), { code: "step.search", arg: "игры март" });
-  assert.deepEqual(stepOf({ name: "Read", input: { file_path: `${AGENT_DIR}/private/kb/decisions/C1.md` } }), { code: "step.read", arg: "private/kb/decisions/C1.md" });
+  assert.deepEqual(stepOf({ name: "Read", input: { file_path: `${AGENT_DIR}/private/kb/decisions/C1.md` } }, AGENT_DIR), { code: "step.read", arg: "private/kb/decisions/C1.md" });
+  assert.deepEqual(stepOf({ name: "Read", input: { file_path: "/Users/x/projects/other/a.md" } }, AGENT_DIR), { code: "step.read", arg: "~/projects/other/a.md" }, "вторая папка — от дома");
   assert.deepEqual(stepOf({ name: "WebSearch", input: { query: "Deepgram pricing" } }), { code: "step.web", arg: "Deepgram pricing" });
   assert.deepEqual(stepOf({ name: "WebFetch", input: { url: "https://deepgram.com/pricing?x=1" } }), { code: "step.fetch", arg: "deepgram.com" });
   assert.deepEqual(stepOf({ name: "Skill", input: { skill: "delulu-kb" } }), { code: "step.skill", arg: "delulu-kb" });

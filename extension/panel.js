@@ -1,8 +1,10 @@
 // Боковая панель, вариант A «Тихий фокус»: текущий вопрос тебе — крупно, с ответом за секунду;
 // раньше на встрече, стенограмма и контекст — ниже и спокойнее. Ключей и логики судьи здесь нет:
 // всё приходит с локального сервера по WebSocket, сюда — только показ и твои команды.
-const SERVER = "ws://127.0.0.1:8787/ui";
-const HTTP = "http://127.0.0.1:8787";
+// В плагине — сервер на 8787; панель со страницы сервера (/panel) — тот сервер, что её отдал (PORT=… для проверки).
+const HOST = location.protocol.startsWith("http") ? location.host : "127.0.0.1:8787";
+const SERVER = `ws://${HOST}/ui`;
+const HTTP = `http://${HOST}`;
 const $ = (id) => document.getElementById(id);
 let ws = null;
 let AGENT = LANG === "ru" ? "Агент" : "Agent"; // имя агента из профиля — сервер присылает его первым при подключении
@@ -68,6 +70,7 @@ function render(ev) {
 function errText(ev) {
   if (!ev.code) return ev.text;
   const msg = tr(ev.code, ...(ev.params ?? []));
+  if (ev.code.startsWith("err.proj")) return tr("err.proj", msg);
   return ev.code.startsWith("err.ctx") && ev.code !== "err.ctx" ? tr("err.ctx", msg) : msg;
 }
 
@@ -340,8 +343,8 @@ function onShot(ev) {
 // Прошлая встреча уходит в базу знаний агента: начало, итог (первая строка отчёта) или ошибка.
 function onFiled(ev) {
   const text =
-    ev.state === "start" ? tr("filed.start")
-    : ev.state === "done" ? tr("filed.done", (ev.text ?? "").split("\n").find((l) => l.trim()) ?? "", tr("min", Math.max(1, Math.round(ev.ms / 60000))))
+    ev.state === "start" ? tr("filed.start", ev.notes ?? "")
+    : ev.state === "done" ? tr("filed.done", (ev.text ?? "").split("\n").find((l) => l.trim()) ?? "", tr("min", Math.max(1, Math.round(ev.ms / 60000))), ev.notes ?? "")
     : tr("filed.error", ev.text ?? "");
   addLine("—", text, "sys");
   flashHint(text);
@@ -509,7 +512,7 @@ $("newMeeting").addEventListener("click", (e) => {
 function applyProfile(ev) {
   // ui_language из профиля сменил язык панели — перезагрузка: сервер пришлёт встречу заново.
   if (setUiOverride(ev.uiLanguage)) return location.reload();
-  AGENT = ev.agent || AGENT;
+  AGENT = ev.agent || (LANG === "ru" ? "Агент" : "Agent"); // без проекта сервер имени не шлёт
   setAskPlaceholder(AGENT);
   if ($("now").classList.contains("empty")) showEmpty();
 }
@@ -536,8 +539,10 @@ $("askForm").addEventListener("submit", (e) => {
 // ---------- Контекст встречи ----------
 function renderContext(c) {
   const short = c.topic.length > 46 ? `${c.topic.slice(0, 46)}…` : c.topic;
-  $("ctxLabel").textContent =
-    c.state === "ready" ? tr("ctx.label.ready", short || tr("ctx.label.readyNoTopic"), c.questions.length) : tr(`ctx.label.${c.state}`);
+  const label = c.state === "ready" ? tr("ctx.label.ready", short || tr("ctx.label.readyNoTopic"), c.questions.length) : tr(`ctx.label.${c.state}`);
+  // В подвале видно, по каким папкам отвечает агент: «Vini Studio +1 · Контекст: …».
+  $("ctxLabel").textContent = c.folders ? `${foldersShort(c.folders)} · ${label}` : label;
+  if (c.folders) renderFolders(c.folders);
   $("ctxDot").className = `dot ${c.state}`;
   $("ctxState").textContent =
     c.state === "ready" ? tr("ctx.state.ready", Math.round(c.warmMs / 1000)) : c.state === "error" ? tr("ctx.state.error", c.error) : tr(`ctx.state.${c.state}`);
@@ -576,6 +581,166 @@ function renderContext(c) {
       return li;
     }),
   );
+}
+
+// ---------- Папки проектов встречи ----------
+// Выбор — на эту встречу (первая — главная), список и настройки папок (роль, куда итоги) — запоминаются сервером.
+let folders = null; // последнее состояние с сервера
+let projEdit = null; // что правим у главной папки: "role" | "notes" — пока правим, сервер форму не перерисовывает
+const mainOf = (f) => f.list.find((x) => x.dir === f.selected[0]) ?? null;
+const foldersShort = (f) => {
+  const m = mainOf(f);
+  return m ? (f.selected.length > 1 ? tr("proj.more", m.name, f.selected.length - 1) : m.name) : tr("proj.none");
+};
+const setFolders = (dirs) => send({ type: "projects-set", dirs });
+
+function renderFolders(f) {
+  const before = folders && mainOf(folders)?.dir;
+  folders = f;
+  const main = mainOf(f);
+  if (projEdit && (main?.dir ?? null) !== (before ?? null)) projEdit = null; // сменилась главная — правка не про неё
+  const chips = f.list.map((x) => {
+    const at = f.selected.indexOf(x.dir);
+    if (at < 0) {
+      const b = el("button", `pchip${x.missing ? " missing" : ""}`);
+      b.append(el("span", "nm", x.name));
+      b.title = `${tr("proj.on", x.name)} · ${x.short}${x.missing ? ` · ${tr("proj.missing")}` : ""}`;
+      b.disabled = x.missing;
+      b.addEventListener("click", () => setFolders([...f.selected, x.dir]));
+      return b;
+    }
+    const box = el("span", "pchip on");
+    const b = el("button", null);
+    b.append(el("span", "nm", x.name));
+    if (at === 0) b.append(el("b", "tag", tr("proj.main")));
+    b.title = at === 0 ? x.short : `${tr("proj.makeMain", x.name)} · ${x.short}`;
+    if (at > 0) b.addEventListener("click", () => setFolders([x.dir, ...f.selected.filter((d) => d !== x.dir)]));
+    const off = el("button", "chip-x", "✕");
+    off.setAttribute("aria-label", tr("proj.off", x.name));
+    off.title = tr("proj.off", x.name);
+    off.addEventListener("click", () => setFolders(f.selected.filter((d) => d !== x.dir)));
+    box.append(b, off);
+    return box;
+  });
+  const none = el("button", `pchip none${f.selected.length ? "" : " on"}`, tr("proj.none"));
+  none.title = tr("proj.noneDesc");
+  none.addEventListener("click", () => setFolders([]));
+  const add = el("button", "pchip add", `+ ${tr("proj.add")}`);
+  add.title = tr("proj.add.title");
+  add.addEventListener("click", () => (send({ type: "project-pick" }), flashHint(tr("proj.picking"))));
+  $("projChips").replaceChildren(...chips, add, none);
+  if (!projEdit) renderFolderInfo();
+}
+
+// Под плашками — про главную папку: кто ты на встрече и куда пойдут итоги; без проекта — откуда ответы и куда итоги.
+function renderFolderInfo() {
+  const f = folders;
+  const main = mainOf(f);
+  const row = (...kids) => {
+    const r = el("div", "pi-row");
+    r.append(...kids);
+    return r;
+  };
+  const edit = (what) => {
+    const b = el("button", "link", tr("proj.edit"));
+    b.addEventListener("click", () => ((projEdit = what), renderFolderInfo()));
+    return b;
+  };
+  const out = [];
+  if (main) {
+    out.push(row(el("span", "pi-k", `${tr("proj.you")}:`), el("span", "pi-v", `${main.role} · ${main.name}`), edit("role")));
+    if (projEdit === "role") out.push(roleForm(main));
+  } else {
+    out.push(row(el("span", "pi-v off", tr("proj.noneDesc"))));
+  }
+  const abs = main ? main.notesAbs : f.none.notesAbs;
+  const notesRow = row(el("span", "pi-k", `${tr("proj.notes")}:`));
+  if (!f.afterMeeting) notesRow.append(el("span", "pi-v off", tr("proj.notes.disabled")));
+  else {
+    notesRow.append(el("span", `pi-v${abs ? "" : " off"}`, abs ?? tr("proj.notes.off")));
+    if (main?.inProject) notesRow.append(el("span", "pi-tag", tr("proj.notes.repo")));
+    notesRow.append(edit("notes"));
+  }
+  out.push(notesRow);
+  if (projEdit === "notes" && f.afterMeeting) out.push(notesForm(main));
+  const extra = f.selected.slice(1).map((d) => f.list.find((x) => x.dir === d)?.name).filter(Boolean);
+  if (extra.length) out.push(el("div", "pi-note", tr("proj.alsoReads", extra.join(", "))));
+  if (main) {
+    const r = el("div", "pi-note", `${main.short} `);
+    if (!main.isDefault) {
+      const forget = el("button", "link", tr("proj.forget"));
+      forget.addEventListener("click", () => send({ type: "project-forget", dir: main.dir }));
+      r.append("· ", forget);
+    }
+    out.push(r);
+  }
+  $("projInfo").replaceChildren(...out);
+}
+
+const formActs = () => {
+  const acts = el("div", "acts");
+  const save = el("button", "btn primary", tr("proj.save"));
+  save.type = "submit";
+  const cancel = el("button", "link", tr("proj.cancel"));
+  cancel.type = "button";
+  cancel.addEventListener("click", () => ((projEdit = null), renderFolderInfo()));
+  acts.append(save, cancel);
+  return acts;
+};
+const textInput = (value, ph) => Object.assign(el("input"), { type: "text", value, placeholder: ph, maxLength: 60 });
+
+// Роль и название: «CTO · Vini Studio» — так судья и агент понимают, кто ты на этой встрече.
+function roleForm(main) {
+  const form = el("form", "pi-form");
+  const role = textInput(main.role, tr("proj.role.ph"));
+  const name = textInput(main.name, tr("proj.name.ph"));
+  role.setAttribute("aria-label", tr("proj.role.ph"));
+  name.setAttribute("aria-label", tr("proj.name.ph"));
+  const fields = el("div", "field-row");
+  fields.append(role, name);
+  form.append(fields, formActs());
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    projEdit = null;
+    send({ type: "project-edit", dir: main.dir, role: role.value, name: name.value });
+  });
+  setTimeout(() => role.focus());
+  return form;
+}
+
+// Куда итоги: в папку проекта (путь внутри, в репозиторий), в другую папку (Finder) или никуда.
+// У встречи без проекта — только своя папка или никуда.
+function notesForm(main) {
+  const form = el("form", "pi-form");
+  const cur = main ? main.notes : folders.none.notes;
+  const now = !cur ? "off" : main && main.inProject ? "repo" : "folder";
+  const opt = (value, label) => {
+    const l = el("label");
+    const r = Object.assign(el("input"), { type: "radio", name: "notes", value, checked: value === now });
+    l.append(r, ...(Array.isArray(label) ? label : [label]));
+    return l;
+  };
+  const rel = textInput(main?.inProject ? main.notes : "docs/meetings", "docs/meetings");
+  rel.maxLength = 200;
+  rel.addEventListener("focus", () => (form.elements.notes.value = "repo"));
+  if (main) form.append(opt("repo", [tr("proj.notes.inProject"), rel]));
+  const other = !main ? folders.none.notesAbs : main && !main.inProject ? main.notesAbs : null;
+  form.append(opt("folder", other ? `${tr("proj.notes.folder")} (${other})` : tr("proj.notes.folder")), opt("off", tr("proj.notes.none")), formActs());
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const v = form.elements.notes.value;
+    projEdit = null;
+    // «В другой папке»: та же, что была, — оставить; иначе — окно Finder.
+    if (v === "folder" && !(now === "folder" && other)) {
+      send({ type: "notes-pick", dir: main?.dir ?? null });
+      flashHint(tr("proj.picking"));
+      return renderFolderInfo();
+    }
+    if (v === "folder") return renderFolderInfo();
+    const notes = v === "off" ? null : rel.value.trim() || "docs/meetings";
+    send(main ? { type: "project-edit", dir: main.dir, notes } : { type: "none-notes", notes });
+  });
+  return form;
 }
 
 const sheet = $("ctxSheet");

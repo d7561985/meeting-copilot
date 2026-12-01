@@ -209,3 +209,33 @@ textarea { width: 100%; margin-top: 8px; resize: vertical; }
 .likely li { margin-bottom: 8px; }
 .likely b { display: block; }
 .likely .src { color: var(--mute); overflow-wrap: anywhere; }
+
+/* ---------- Папки проектов встречи ---------- */
+.proj { margin: 10px 0 4px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.proj-label { margin: 0 0 6px; font-size: 12px; color: var(--mute); }
+.pchips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pchip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; border: 1px solid var(--line); border-radius: 999px; background: var(--card);
+  padding: 4px 11px; font-size: 12px; color: var(--fg); transition: background .15s, border-color .15s; }
+.pchip:hover { border-color: var(--acc); }
+.pchip.on { background: var(--acc-bg); border-color: transparent; color: var(--acc); padding: 0 2px 0 0; }
+.pchip.on > button:first-child { border: 0; background: none; color: inherit; padding: 4px 4px 4px 11px; display: inline-flex; gap: 6px; align-items: center; min-width: 0; }
+.pchip .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pchip .tag { flex: none; font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 999px; background: var(--acc); color: #fff; }
+.pchip.missing .nm { text-decoration: line-through; }
+.pchip.add, .pchip.none { color: var(--mute); }
+.pchip.add { border-style: dashed; }
+.pchip.none.on { padding: 4px 11px; }
+.proj-info { margin-top: 8px; font-size: 12px; }
+.pi-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; margin-top: 4px; }
+.pi-k { color: var(--mute); }
+.pi-v { overflow-wrap: anywhere; }
+.pi-v.off { color: var(--mute); }
+.pi-tag { font-size: 11px; color: var(--agent); }
+.pi-note { color: var(--mute); margin-top: 4px; overflow-wrap: anywhere; }
+.pi-form { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 8px; border-radius: 10px; background: var(--soft); }
+.pi-form .field-row { margin-top: 0; }
+.pi-form input[type=text] { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; background: var(--card); font-size: 12px; outline: none; }
+.pi-form input[type=text]:focus { border-color: var(--acc); }
+.pi-form label { display: flex; align-items: center; gap: 6px; }
+.pi-form .acts { display: flex; gap: 10px; align-items: center; }
+.pi-form .btn { min-height: 28px; font-size: 12px; }

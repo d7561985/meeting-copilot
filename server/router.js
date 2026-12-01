@@ -35,7 +35,8 @@ const COMPLEXITY = EN
       "Сложный: нужно сопоставить несколько источников или посчитать",
     ];
 
-export const PARTICIPANTS = P.participants;
+// Кто на встрече — для судьи; роль владельца зависит от главной папки встречи, поэтому — на каждый вызов.
+export const participants = () => P.participants;
 // Режим «все, включая меня»: про реплику самого владельца судья решает, нужен ли ему факт из проекта.
 const MINE_YES = EN
   ? `${P.name} asks or talks about something for which ${P.ge.he} needs a fact, number, deadline or document from the project`
@@ -81,7 +82,7 @@ export function buildJevRequest({ context, last, cards, topic = "", mine = false
   const judgeCards = Object.fromEntries(Object.entries(cards).map(([k, v]) => [k, v.judge]));
   const hasCards = Object.keys(judgeCards).length > 0;
   const state = {
-    [K.who]: PARTICIPANTS,
+    [K.who]: participants(),
     ...(topic ? { [K.topic]: topic } : {}),
     [K.talk]: context.slice(-CONTEXT_LINES),
     [K.last]: last,
@@ -116,7 +117,7 @@ export function buildAddresseeRequest({ context, last, candidates }) {
   ]);
   return {
     model: "jev-latest",
-    state: { [K.who]: PARTICIPANTS, [K.talk]: context.slice(-CONTEXT_LINES), [K.last]: last },
+    state: { [K.who]: participants(), [K.talk]: context.slice(-CONTEXT_LINES), [K.last]: last },
     questions: { to: { type: "choice", instructions: EN ? "Who is the last line addressed to" : "К кому обращена последняя реплика", criteria } },
   };
 }
@@ -259,12 +260,12 @@ export async function judgeHaiku({ context, last, cards, topic = "", mine = fals
       ? `to_me = true, если ${P.nameDat} сейчас нужна справка по ${P.g.his} реплике: ${MINE_YES}. false, если: ${MINE_NO}.`
       : `to_me = true, если последняя реплика — вопрос или просьба к ${P.nameDat}: ${TO_ME_YES}. false, если: ${TO_ME_NO}.`;
   const system = EN
-    ? `You judge a live call. ${PARTICIPANTS}${topic ? ` Meeting topic: ${topic}` : ""}\n` +
+    ? `You judge a live call. ${participants()}${topic ? ` Meeting topic: ${topic}` : ""}\n` +
       `${rule}\n` +
       `card — id of the card that directly answers the last line, otherwise "none".\n` +
       `complexity — 0, 1 or 2: ${COMPLEXITY.join("; ")}.\n=== CARDS ===\n` +
       ids.map((k) => `${k}: ${cards[k].judge}`).join("\n")
-    : `Ты — судья живого созвона. ${PARTICIPANTS}${topic ? ` Тема встречи: ${topic}` : ""}\n` +
+    : `Ты — судья живого созвона. ${participants()}${topic ? ` Тема встречи: ${topic}` : ""}\n` +
       `${rule}\n` +
       `card — id карточки, которая прямо отвечает на последнюю реплику, иначе "none".\n` +
       `complexity — 0, 1 или 2: ${COMPLEXITY.join("; ")}.\n=== КАРТОЧКИ ===\n` +
@@ -290,9 +291,9 @@ export async function judgeHaiku({ context, last, cards, topic = "", mine = fals
 }
 
 // onData — куски вывода по мере появления (потоковый режим агента: шаги видно до конца работы).
-export function run(cmd, args, input, { cwd, timeoutMs = 120_000, onData } = {}) {
+export function run(cmd, args, input, { cwd, env, timeoutMs = 120_000, onData } = {}) {
   return new Promise((resolve, reject) => {
-    const p = spawn(cmd, args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
+    const p = spawn(cmd, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     let err = "";
     const timer = setTimeout(() => p.kill("SIGTERM"), timeoutMs);

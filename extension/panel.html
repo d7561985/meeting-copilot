@@ -55,6 +55,13 @@
       <b data-i18n="ctx">Контекст встречи</b><span id="ctxState" class="muted"></span>
       <button id="ctxClose" class="icon-btn" data-i18n-aria="close">✕</button>
     </div>
+    <!-- Папки проектов встречи: где агент ищет ответы. Первая выбранная — главная: в ней работает агент,
+         от неё твоя роль на встрече и место для итогов. Новая встреча начинается с папки по умолчанию. -->
+    <div class="proj">
+      <p class="proj-label" data-i18n="proj.label">Где агент ищет ответы</p>
+      <div id="projChips" class="pchips" role="group" data-i18n-aria="proj.label"></div>
+      <div id="projInfo" class="proj-info"></div>
+    </div>
     <div id="drop" class="drop" tabindex="0" role="button" data-i18n-aria="drop.aria">
       <span data-i18n-html="drop"></span>
       <input id="fileInput" type="file" multiple hidden>

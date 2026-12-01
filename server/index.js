@@ -16,7 +16,9 @@ import { Transcript } from "./transcript.js";
 import { MAX_FILE_BYTES, MeetingContext } from "./meeting.js";
 import { SELF_NAMES, SpeakerNames } from "./speakers.js";
 import { CHANNEL_THEM, DEFAULT_QUALITY, QUALITY } from "./deepgram.js";
-import { PROFILE_DIR, profile } from "./profile.js";
+import { OWN_PROFILE, PROFILE_DIR, profile, setActiveProject } from "./profile.js";
+import { Projects, tilde } from "./projects.js";
+import { execFile } from "node:child_process";
 import { extensionIdFor, makeGuard } from "./guard.js";
 import { fileMeeting, shouldFile } from "./after.js";
 
@@ -29,9 +31,14 @@ const guard = makeGuard({ port: PORT, extensionIds: [EXTENSION_ID] });
 // Ошибка контекста для панели: код и параметры переведёт панель (i18n.js); без кода — текст ошибки как есть.
 const ctxError = (e) => ({ kind: "error", code: e.code ?? "err.ctx", params: e.code ? e.params : [e.message], text: `контекст: ${e.message}` });
 const cards = loadCards(profile.cards);
-console.log(`[status] профиль: ${PROFILE_DIR} · ${profile.name}, агент ${profile.agentName} в ${profile.agentDir} · карточек в банке: ${Object.keys(cards).length}`);
-if (!existsSync(profile.agentDir)) console.log(`[status] нет папки агента ${profile.agentDir} — вопросы агенту будут с ошибкой (agent.dir в профиле)`);
+// Папки проектов: список — в projects.json рядом со своим профилем (на образце — в out/, чтобы не трогать репозиторий).
+const projects = new Projects(join(OWN_PROFILE ? PROFILE_DIR : join(ROOT, "out"), "projects.json"));
+console.log(`[status] профиль: ${PROFILE_DIR} · ${profile.name}, папка по умолчанию: ${profile.agentDir ?? "нет"} · папок в списке: ${projects.list.length} · карточек в банке: ${Object.keys(cards).length}`);
+if (profile.agentDir && !existsSync(profile.agentDir)) console.log(`[status] нет папки ${profile.agentDir} (agent.dir в профиле) — встречи начнутся без проекта`);
 const transcript = new Transcript(join(ROOT, "transcripts"));
+// Куда пойдут итоги текущей встречи — запоминаем на каждой реплике: к концу встречи контекст могли уже
+// очистить или налить под следующую.
+let lastTarget = null;
 
 const ui = new Set();
 // События текущей встречи — новая или переоткрытая панель получает их сразу и видит ветки и стенограмму.
@@ -44,7 +51,7 @@ const filed = new Set(); // стенограммы, уже отданные аг
 const broadcast = (ev) => {
   if (ev.kind === "status" || ev.kind === "error") console.log(`[${ev.kind}] ${ev.text}`);
   transcript.record(ev);
-  if (ev.kind === "line") (stats.lines += 1), ev.channel === CHANNEL_THEM && (stats.them += 1);
+  if (ev.kind === "line") (stats.lines += 1), ev.channel === CHANNEL_THEM && (stats.them += 1), (lastTarget = meeting.notesTarget());
   if (KEEP_EVENTS.has(ev.kind)) {
     history.push(ev);
     if (history.length > 600) history = history.slice(-600);
@@ -58,7 +65,11 @@ const SETTINGS = join(ROOT, "out/settings.json");
 const settings = existsSync(SETTINGS) ? JSON.parse(readFileSync(SETTINGS, "utf-8")) : {};
 const saveSettings = () => writeFileSync(SETTINGS, JSON.stringify(settings, null, 1));
 
-let meeting = new MeetingContext(join(ROOT, "meetings", stamp()));
+let meeting = newContext();
+// Новый контекст встречи — с папки по умолчанию.
+function newContext() {
+  return new MeetingContext(join(ROOT, "meetings", stamp()), projects);
+}
 const speakerNames = new SpeakerNames();
 const seenNames = new Set();
 const pipeline = createPipeline({
@@ -76,7 +87,34 @@ const sendAll = (ev) => {
   const s = JSON.stringify(ev);
   for (const c of ui) if (c.readyState === 1) c.send(s);
 };
-const sendContext = () => sendAll(meeting.summary());
+// Контекст встречи вместе с папками: что выбрано, кто ты в главной, куда итоги.
+const contextEvent = () => ({ ...meeting.summary(), folders: projects.view(meeting.projects) });
+// Без проекта имени агента нет: панель сама подпишет «Агент» на своём языке.
+const profileEvent = () => ({ kind: "profile", owner: profile.name, agent: meeting.main() ? profile.agentName : null, uiLanguage: profile.uiLanguage });
+// Роль, название агента и подпись в стенограмме — от главной папки встречи. Сменилась — сообщить панелям.
+let activeKey = null;
+function applyActive() {
+  const main = meeting.main();
+  setActiveProject(main);
+  const key = main ? `${main.dir}|${main.name}|${main.role}` : "";
+  if (key === activeKey) return;
+  activeKey = key;
+  console.log(`[status] папки встречи: ${meeting.projects.length ? meeting.projects.map(tilde).join(", ") : "без проекта"} · ты — ${profile.role} ${profile.company}`);
+  sendAll(profileEvent());
+}
+const sendContext = () => (applyActive(), sendAll(contextEvent()));
+applyActive(); // роль и название агента — с первой встречи, ещё до панели
+// Окно выбора папки Finder: сервер работает на этом же Mac, путь возвращает сам macOS. Отмена — null.
+function pickFolder(prompt) {
+  if (process.platform !== "darwin") return Promise.reject(Object.assign(new Error("только на Mac"), { code: "err.proj.pickMac" }));
+  const script = [`tell me to activate`, `POSIX path of (choose folder with prompt ${JSON.stringify(prompt)} default location (path to home folder))`];
+  return new Promise((resolve, reject) => {
+    execFile("osascript", script.flatMap((l) => ["-e", l]), { timeout: 5 * 60_000 }, (err, out) => {
+      if (err) return /-128|User canceled|Отменено/i.test(String(err.message)) ? resolve(null) : reject(Object.assign(err, { code: "err.proj.pick", params: [String(err.message).slice(0, 120)] }));
+      resolve(out.trim().replace(/\/$/, "") || null);
+    });
+  });
+}
 
 // Кто будет на встрече — из заметок (Haiku по подписке, несколько секунд). Один человек — им подписываем
 // чужие реплики, пока нет субтитров Meet и имени, данного вручную.
@@ -125,19 +163,24 @@ function handOff(reason) {
   const titled = Transcript.header(path).generic && s.lines >= 6
     ? makeTitle(readFileSync(path, "utf-8")).then((t) => (Transcript.retitle(path, t), console.log(`[status] название встречи: ${t}`)), (e) => console.log(`[status] название: ${e.message.slice(0, 120)}`))
     : Promise.resolve();
-  if (!shouldFile(s)) return s.lines && console.log(`[status] встреча не в базу (${reason}): реплик ${s.lines}, собеседника ${s.them}`);
+  const target = lastTarget ?? meeting.notesTarget();
+  lastTarget = null;
+  if (!shouldFile(s, target)) {
+    return s.lines && console.log(`[status] встреча не в базу (${reason}): реплик ${s.lines}, собеседника ${s.them}${target.notes ? "" : ", итоги для этих папок не пишутся"}`);
+  }
   const materials = meeting.files.length ? meeting.dir : null;
-  console.log(`[status] встреча → база (${reason}): ${path}`);
-  broadcast({ kind: "filed", state: "start", path, at: Date.now() });
+  const notes = tilde(target.notes);
+  console.log(`[status] встреча → база (${reason}): ${path} → ${notes}`);
+  broadcast({ kind: "filed", state: "start", path, notes, at: Date.now() });
   titled
-    .then(() => fileMeeting({ transcript: path, materials, outDir: join(ROOT, "out/filed") }))
+    .then(() => fileMeeting({ transcript: path, materials, outDir: join(ROOT, "out/filed"), target }))
     .then((r) => {
       console.log(`[status] база: ${Math.round(r.ms / 1000)} с, ходов ${r.turns}${r.denied.length ? `, отказов ${r.denied.length}: ${r.denied.join("; ").slice(0, 300)}` : ""} — ${r.text.slice(0, 200)}`);
-      broadcast({ kind: "filed", state: "done", path, text: r.text, ms: r.ms, at: Date.now() });
+      broadcast({ kind: "filed", state: "done", path, notes, text: r.text, ms: r.ms, at: Date.now() });
     })
     .catch((e) => {
       console.log(`[status] база: ошибка — ${e.message.slice(0, 300)}`);
-      broadcast({ kind: "filed", state: "error", path, text: e.message.slice(0, 300), at: Date.now() });
+      broadcast({ kind: "filed", state: "error", path, notes, text: e.message.slice(0, 300), at: Date.now() });
     });
 }
 // Тишина дольше 15 минут — встреча закончилась: отдаём её в базу, не дожидаясь следующего звука.
@@ -154,7 +197,7 @@ function newMeeting(reason, code) {
   history = [];
   // Контекст, налитый уже после прошлой встречи, — для этой: оставляем. Старый — сбрасываем.
   const fresh = meeting.state !== "empty" && meeting.updatedAt > lastActivity;
-  if (!fresh) meeting = new MeetingContext(join(ROOT, "meetings", stamp()));
+  if (!fresh) meeting = newContext();
   sendContext();
   const path = transcript.start(profile.lang === "en" ? "Meeting" : "Встреча");
   console.log(`[status] новая встреча (${reason}): ${path}`);
@@ -355,7 +398,7 @@ wss.on("connection", (ws, req) => {
     console.log(`[ui] панель подключилась (${req.headers.origin || "без origin"})`);
     ui.add(ws);
     ws.on("close", () => ui.delete(ws));
-    ws.send(JSON.stringify({ kind: "profile", owner: profile.name, agent: profile.agentName, uiLanguage: profile.uiLanguage }));
+    ws.send(JSON.stringify(profileEvent()));
     for (const ev of history) ws.send(JSON.stringify(ev));
     // Конец пересылки прошлого: оверлей показывает только то, что пришло после этой метки.
     ws.send(JSON.stringify({ kind: "history-end" }));
@@ -403,8 +446,64 @@ wss.on("connection", (ws, req) => {
         }
         sendContext();
       }
+      // Папки проектов встречи: выбор (первая — главная), новая из Finder, правка роли и итогов, убрать из списка.
+      const projErr = (e) => ws.send(JSON.stringify(ctxError(e)));
+      if (msg.type === "projects-set") {
+        if (meeting.setProjects(msg.dirs)) console.log(`[status] папки встречи сменены — подготовку заново`);
+        sendContext();
+      }
+      if (msg.type === "project-pick") {
+        pickFolder(profile.lang === "en" ? "Project folder for the agent" : "Папка проекта для агента")
+          .then((p) => {
+            if (!p) return;
+            const dir = projects.add(p);
+            console.log(`[status] папка в списке: ${tilde(dir)}`);
+            meeting.setProjects([...meeting.projects.filter((d) => d !== dir), dir]);
+            sendContext();
+          })
+          .catch(projErr);
+      }
+      if (msg.type === "project-edit") {
+        try {
+          const f = projects.edit(String(msg.dir), { name: msg.name, role: msg.role, notes: msg.notes });
+          console.log(`[status] папка ${tilde(f.dir)}: ${f.role} · ${f.name} · итоги → ${tilde(projects.notesAbs(f)) ?? "не пишутся"}`);
+        } catch (e) {
+          projErr(e);
+        }
+        sendContext();
+      }
+      // Итоги — в другую папку (Finder): dir — папка проекта, null — встреча без проекта.
+      if (msg.type === "notes-pick") {
+        const dir = msg.dir ? String(msg.dir) : null;
+        pickFolder(profile.lang === "en" ? "Where to write meeting notes" : "Куда писать итоги встреч")
+          .then((p) => {
+            if (!p) return;
+            if (dir) projects.edit(dir, { notes: p });
+            else projects.setNoneNotes(p);
+            console.log(`[status] итоги ${dir ? tilde(dir) : "встреч без проекта"} → ${tilde(p)}`);
+            sendContext();
+          })
+          .catch(projErr);
+      }
+      if (msg.type === "none-notes") {
+        try {
+          projects.setNoneNotes(msg.notes ?? null);
+        } catch (e) {
+          projErr(e);
+        }
+        sendContext();
+      }
+      if (msg.type === "project-forget") {
+        try {
+          projects.forget(String(msg.dir));
+          meeting.setProjects(meeting.projects.filter((d) => d !== msg.dir));
+        } catch (e) {
+          projErr(e);
+        }
+        sendContext();
+      }
       if (msg.type === "context-clear") {
-        meeting = new MeetingContext(join(ROOT, "meetings", stamp()));
+        meeting = newContext();
         console.log("[status] контекст встречи очищен");
         sendContext();
       }
@@ -418,7 +517,7 @@ wss.on("connection", (ws, req) => {
     ws.send(JSON.stringify(liveEvent()));
     ws.send(JSON.stringify(modeEvent()));
     ws.send(JSON.stringify(qualityEvent()));
-    ws.send(JSON.stringify(meeting.summary()));
+    ws.send(JSON.stringify(contextEvent()));
     ws.send(JSON.stringify({ kind: "status", text: `сервер на связи · Deepgram: ${env.DEEPGRAM_API_KEY ? "ключ есть" : "нет ключа"} · судья: ${env.TYPESAFE_API_KEY ? "Jev" : "Haiku"}` }));
     if (process.argv.includes("--replay") && !replayStarted) startReplay().catch((e) => broadcast({ kind: "error", text: e.message }));
     return;

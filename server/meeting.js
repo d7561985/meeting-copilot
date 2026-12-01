@@ -3,12 +3,14 @@
 // «Подготовить» — агент заранее читает материалы и проект и возвращает тему и вероятные вопросы
 // с ответами. Вопросы становятся карточками встречи (M1…) для судьи, а сессия агента — «горячей»:
 // следующие вопросы продолжают её копию (--resume --fork-session) и не читают всё заново.
+// Папки проектов встречи (projects.js): первая — главная, агент работает в ней; остальные читает. Без папок —
+// агент работает в папке встречи и отвечает по материалам и поиску в сети. Сменил папки — подготовку заново.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AGENT_DIR, agentTools } from "./agent.js";
+import { agentEnv, agentTools } from "./agent.js";
 import { profile as P } from "./profile.js";
 import { run } from "./router.js";
 
@@ -34,8 +36,12 @@ const WARM_SCHEMA = JSON.stringify({
 });
 
 export class MeetingContext {
-  constructor(dir) {
+  // store — список папок проектов (Projects); без него — папка по умолчанию из профиля, если она есть.
+  constructor(dir, store = null) {
     this.dir = dir;
+    this.store = store;
+    this.projects = store ? store.initial() : P.agentDir && existsSync(P.agentDir) ? [P.agentDir] : [];
+    this.gen = 0; // меняется со сменой папок: подготовка, начатая со старыми папками, не применяется
     this.files = []; // {name, path, text?}
     this.paths = []; // абсолютные пути к папкам и файлам на Mac
     this.links = []; // http(s)-ссылки — агент открывает их сам (WebFetch)
@@ -109,6 +115,45 @@ export class MeetingContext {
     if (this.isEmpty()) this.state = "empty";
   }
 
+  // Папки проектов на эту встречу: первая — главная. Только известные списку и существующие.
+  // Сменились — «горячая» сессия и карточки встречи больше не про то: готовить заново.
+  setProjects(dirs) {
+    const known = (d) => (this.store ? this.store.find(d) : true) && existsSync(d) && statSync(d).isDirectory();
+    const next = [...new Set((Array.isArray(dirs) ? dirs : []).map(String))].filter(known).slice(0, 8);
+    if (next.join("\n") === this.projects.join("\n")) return false;
+    this.projects = next;
+    this.gen += 1;
+    this.sessionId = null;
+    this.topic = "";
+    this.questions = [];
+    this.unreadable = [];
+    this.error = "";
+    this.state = this.isEmpty() ? "empty" : "added";
+    this.updatedAt = Date.now();
+    return true;
+  }
+
+  // Главная папка: {dir, name, role, notes} или null — встреча без проекта.
+  main() {
+    const d = this.projects[0];
+    if (!d) return null;
+    return this.store?.find(d) ?? { dir: d, name: P.defaultAgentName, role: P.ownerRole, notes: null };
+  }
+
+  // Где запускать агента: главная папка; без проекта — папка встречи (там же её файлы).
+  cwd() {
+    if (this.projects[0]) return this.projects[0];
+    mkdirSync(this.dir, { recursive: true });
+    return this.dir;
+  }
+
+  // Куда после встречи пишутся итоги и где запускать агента для этого. notes null — не писать.
+  notesTarget() {
+    const main = this.main();
+    const notes = this.store ? this.store.notesAbs(main) : null;
+    return { notes, cwd: main ? main.dir : notes, project: main?.name ?? null };
+  }
+
   // Сайты ссылок, которые владелец сам добавил: только с них агенту можно открывать страницы целиком.
   webDomains() {
     return [...new Set(this.links.map((l) => new URL(l).hostname))];
@@ -135,8 +180,25 @@ export class MeetingContext {
     ];
     return (
       (items.length ? `${en ? "Meeting materials" : "Материалы встречи"}:\n${items.join("\n")}\n` : "") +
-      (this.notes.length ? `${en ? `What ${P.name} knows about the meeting` : `Что ${P.name} знает о встрече`}:\n${this.notes.map((n) => `- ${n}`).join("\n")}\n` : "")
+      (this.notes.length ? `${en ? `What ${P.name} knows about the meeting` : `Что ${P.name} знает о встрече`}:\n${this.notes.map((n) => `- ${n}`).join("\n")}\n` : "") +
+      this.projectsNote()
     );
+  }
+
+  // Про папки — только когда это не обычный случай «одна главная папка»: без проекта или несколько папок.
+  projectsNote() {
+    const en = P.lang === "en";
+    if (!this.projects.length) {
+      return en
+        ? "There is no project folder for this meeting: answer from the meeting materials and a web search.\n"
+        : "Папки проекта на этой встрече нет: отвечай по материалам встречи и поиску в сети.\n";
+    }
+    if (this.projects.length === 1) return "";
+    const name = (d) => this.store?.find(d)?.name ?? basename(d);
+    const others = this.projects.slice(1).map((d) => `- ${name(d)}: ${d}`).join("\n");
+    return en
+      ? `Project folders: the main one is ${name(this.projects[0])} (the current folder); also search these:\n${others}\n`
+      : `Папки проектов: главная — ${name(this.projects[0])} (текущая папка); ищи и в этих:\n${others}\n`;
   }
 
   markChanged() {
@@ -144,12 +206,14 @@ export class MeetingContext {
     if (this.state !== "warming") this.state = "added";
   }
 
-  // Каталоги, к которым агенту нужен доступ: папка встречи и добавленные пути (файл — его папка).
+  // Каталоги, к которым агенту нужен доступ: остальные папки проектов, папка встречи и добавленные пути
+  // (файл — его папка). Главная папка — рабочая, её не добавляем.
   dirs() {
-    const out = [];
+    const out = [...this.projects.slice(1)];
     if (this.files.length) out.push(this.dir);
     for (const p of this.paths) out.push(statSync(p).isDirectory() ? p : resolve(p, ".."));
-    return [...new Set(out)];
+    const cwd = this.projects[0] ?? this.dir;
+    return [...new Set(out)].filter((d) => d !== cwd);
   }
 
   // Аргументы для любого вызова агента на этой встрече.
@@ -163,6 +227,7 @@ export class MeetingContext {
     return {
       kind: "context",
       state: this.state,
+      projects: this.projects,
       files: this.files.map((f) => f.name),
       paths: this.paths,
       links: this.links,
@@ -193,7 +258,7 @@ export class MeetingContext {
       ? `${P.name} (${P.role} at ${P.company}) is about to start a meeting. Prepare so you can answer questions to ${P.ge.him} instantly later.\n\n` +
         `${this.brief({ always: true })}\n` +
         `1. Read the meeting materials: files and folders — Read (decks and documents have a .txt text version), meeting links — WebFetch.\n` +
-        `2. Find related documents in the ${P.company} project (Grep/Glob) and read the relevant parts.\n` +
+        (this.projects.length ? `2. Find related documents in the ${P.company} project (Grep/Glob) and read the relevant parts.\n` : `2. There is no project folder for this meeting — skip.\n`) +
         `3. If likely questions need an external fact (market, companies, technologies, prices) — WebSearch; answer from the search results, ` +
         `pages can be opened only for the meeting's links. ` +
         `Never put internal names, numbers or titles into a search query — public terms only.\n` +
@@ -205,7 +270,7 @@ export class MeetingContext {
       `${P.name} (${P.role} ${P.company}) сейчас начнёт встречу. Подготовься, чтобы потом мгновенно отвечать на вопросы ${P.g.toHim}.\n\n` +
       `${this.brief({ always: true })}\n` +
       `1. Прочитай материалы встречи: файлы и папки — Read (у презентаций и документов есть текстовая версия .txt), ссылки встречи — WebFetch.\n` +
-      `2. Найди в проекте ${P.company} связанные документы (Grep/Glob) — прочитай нужные куски.\n` +
+      (this.projects.length ? `2. Найди в проекте ${P.company} связанные документы (Grep/Glob) — прочитай нужные куски.\n` : `2. Папки проекта на этой встрече нет — пропусти.\n`) +
       `3. Если для вероятных вопросов нужен внешний факт (рынок, компании, технологии, цены) — WebSearch; ответ — по выдаче поиска, ` +
       `открывать страницы можно только по ссылкам встречи. ` +
       `В поисковый запрос не вставляй внутренние имена, числа и названия — только общедоступное.\n` +
@@ -214,14 +279,16 @@ export class MeetingContext {
       `unreadable — ссылки и файлы, которые не удалось открыть.\n` +
       `Только то, что есть в материалах, файлах проекта и найденных страницах. Ничего не выдумывай.`;
     const t0 = performance.now();
+    const gen = this.gen;
     try {
       const out = await run(
         "claude",
         ["-p", "--model", model, "--output-format", "json", "--json-schema", WARM_SCHEMA,
           ...agentTools(this.webDomains()), ...this.agentArgs({ fresh: true })],
         prompt,
-        { cwd: AGENT_DIR, timeoutMs: 360_000 },
+        { cwd: this.cwd(), timeoutMs: 360_000, env: agentEnv() },
       );
+      if (gen !== this.gen) return this.summary(); // пока готовили, сменили папки — результат не про них
       const d = JSON.parse(out);
       const so = d.structured_output ?? {};
       this.topic = so.topic ?? "";
@@ -231,6 +298,7 @@ export class MeetingContext {
       this.warmMs = Math.round(performance.now() - t0);
       this.state = "ready";
     } catch (e) {
+      if (gen !== this.gen) return this.summary();
       this.state = "error";
       this.error = e.message.slice(0, 300);
     }

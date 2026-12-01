@@ -4,7 +4,6 @@ import { appendFileSync, mkdirSync, readFileSync, existsSync, writeFileSync } fr
 import { join } from "node:path";
 import { profile as P } from "./profile.js";
 
-const AGENT = P.agentName;
 const EN = P.lang === "en";
 const T = EN
   ? { toMe: "→ question to you", card: "card", noCard: "no card", on: "on", s: "s", ms: "ms", ask: "I ask" }
@@ -86,10 +85,10 @@ export class Transcript {
       return `> ${T.toMe} (${d.scores.toMe.toFixed(2)}, ${d.judge} ${d.ms} ${T.ms}) · ${ev.cardId ? `${T.card} ${ev.cardId}` : T.noCard}\n\n` +
         (ev.card ? `${quote(ev.card.full)}\n\n` : "");
     }
-    if (ev.kind === "agent" && ev.state === "done") return `> **${AGENT}** (${ev.model}, ${Math.round(ev.ms / 1000)} ${T.s}) ${T.on} «${ev.question}»:\n${quote(ev.text)}\n\n`;
-    if (ev.kind === "agent" && (ev.state === "skipped" || ev.state === "error")) return `> ${AGENT}: ${ev.text}\n\n`;
-    if (ev.kind === "followup" && ev.role === "me") return `> [${t}] **${T.ask} ${AGENT}:** ${ev.text}\n\n`;
-    if (ev.kind === "followup" && ev.role === "agent" && ev.state === "done") return `> **${AGENT}** (${Math.round(ev.ms / 1000)} ${T.s}):\n${quote(ev.text)}\n\n`;
+    if (ev.kind === "agent" && ev.state === "done") return `> **${P.agentName}** (${ev.model}, ${Math.round(ev.ms / 1000)} ${T.s}) ${T.on} «${ev.question}»:\n${quote(ev.text)}\n\n`;
+    if (ev.kind === "agent" && (ev.state === "skipped" || ev.state === "error")) return `> ${P.agentName}: ${ev.text}\n\n`;
+    if (ev.kind === "followup" && ev.role === "me") return `> [${t}] **${T.ask} ${P.agentName}:** ${ev.text}\n\n`;
+    if (ev.kind === "followup" && ev.role === "agent" && ev.state === "done") return `> **${P.agentName}** (${Math.round(ev.ms / 1000)} ${T.s}):\n${quote(ev.text)}\n\n`;
     return null;
   }
 

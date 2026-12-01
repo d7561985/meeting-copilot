@@ -1,4 +1,5 @@
-// Мост к агенту: Claude Code в папке проекта из профиля (agent.dir) — с её CLAUDE.md, скилами и документами.
+// Мост к агенту: Claude Code в главной папке проекта встречи — с её CLAUDE.md, скилами и документами;
+// остальные папки встречи — через --add-dir, их CLAUDE.md тоже грузится (agentEnv), скилы — сами.
 // Для копилота это чёрный ящик: вопрос → короткий ответ с источником.
 // Кошелёк — подписка: `claude -p` без --bare. Читает проект и ищет в интернете; правка и Bash запрещены,
 // кроме команд, разрешённых в профиле (agent.allow).
@@ -7,11 +8,13 @@ import { readFileSync } from "node:fs";
 import { profile as P } from "./profile.js";
 import { run } from "./router.js";
 
-export const AGENT_DIR = P.agentDir;
 const EN = P.lang === "en";
+// {{role}} — роль в главной папке встречи, подставляется на каждый вопрос.
 const PROMPT = readFileSync(new URL(EN ? "./agent-prompt.en.md" : "./agent-prompt.md", import.meta.url), "utf-8")
-  .replaceAll("{{name_dat}}", P.nameDat)
-  .replaceAll("{{role}}", P.role);
+  .replaceAll("{{name_dat}}", P.nameDat);
+// Окружение агента: CLAUDE.md и правила из папок --add-dir тоже грузятся — иначе вторая папка проекта
+// была бы для агента просто файлами, без своих указаний.
+export const agentEnv = () => ({ ...process.env, CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" });
 // Права агента. У него закрытые файлы и чужой текст на входе (реплики собеседников, страницы), поэтому:
 // - dontAsk: работает только явно разрешённое, даже если в настройках Claude Code стоит auto; без MCP-коннекторов;
 // - поиск (WebSearch) — всегда: запрос уходит поисковику, а не на чужой адрес;
@@ -64,20 +67,22 @@ export async function askAgent(args) {
 export const askNow = (args) => ask(args);
 
 // extra — аргументы встречи: доступ к её материалам (--add-dir) и «горячая» сессия (--resume … --fork-session).
-async function ask({ question, speaker, context, model = "sonnet", extra = [], brief = "", domains = [], onStep }) {
-  const prompt = PROMPT.replace("{{question}}", question).replace("{{speaker}}", speaker).replace("{{context}}", context.join("\n"))
+// cwd — главная папка встречи (или папка встречи без проекта).
+async function ask({ question, speaker, context, model = "sonnet", extra = [], brief = "", domains = [], onStep, cwd }) {
+  const prompt = PROMPT.replaceAll("{{role}}", P.role).replace("{{question}}", question).replace("{{speaker}}", speaker).replace("{{context}}", context.join("\n"))
     .replace("{{meeting}}", brief ? `\n${brief}` : "");
-  return claude(["--model", model, ...extra], prompt, model, domains, onStep);
+  return claude(["--model", model, ...extra], prompt, model, domains, onStep, cwd);
 }
 
 // Уточнение владельца по ветке «вопрос → ответ». Есть сессия агента — продолжаем её, нет (была только
 // карточка из банка) — начинаем новую с вопросом и карточкой в начале.
-export async function followUp({ sessionId, question, speaker, cardText, answer, text, model = "sonnet", extra = [], dirs = [], brief = "", domains = [], onStep }) {
+// cwd — папка, где шла сессия: --resume находит сессию только там.
+export async function followUp({ sessionId, question, speaker, cardText, answer, text, model = "sonnet", extra = [], dirs = [], brief = "", domains = [], onStep, cwd }) {
   if (sessionId) {
     const prompt = EN
       ? `${P.name} follows up on the same question: «${text}»\nAnswer just as briefly (up to 80 words), with a source: a file path or a link.`
       : `${P.name} уточняет по этому же вопросу: «${text}»\nОтветь так же коротко (до 80 слов), с источником: путь к файлу или ссылка.`;
-    return claude(["--model", model, "--resume", sessionId, ...dirs], prompt, model, domains, onStep);
+    return claude(["--model", model, "--resume", sessionId, ...dirs], prompt, model, domains, onStep, cwd);
   }
   const prompt = EN
     ? `Live call hint mode. ${P.name} (${P.role}) was asked a question and is following up.\n\n` +
@@ -99,14 +104,15 @@ export async function followUp({ sessionId, question, speaker, cardText, answer,
     `Ищи точечно (Grep/Glob, затем Read нужного куска); нет в проекте и материалах — WebSearch, ` +
     `без внутренних имён и чисел в запросе. Ответ — до 80 слов, по-русски, с источником: путь к файлу или ссылка. ` +
     `Не нашёл нигде — «Не нашёл: <что>».`;
-  return claude(["--model", model, ...extra], prompt, model, domains, onStep);
+  return claude(["--model", model, ...extra], prompt, model, domains, onStep, cwd);
 }
 
 // Шаг агента из вызова инструмента — код для перевода в панели и оверлее и короткая подробность.
-export function stepOf(block) {
+// Путь файла — от папки, где работает агент (cwd); вне её — от дома (~).
+export function stepOf(block, cwd = "") {
   const i = block.input ?? {};
   const short = (s, n = 60) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
-  const rel = (p) => String(p ?? "").replace(`${AGENT_DIR}/`, "").replace(/^\/Users\/[^/]+/, "~");
+  const rel = (p) => String(p ?? "").replace(cwd ? `${cwd}/` : "\0", "").replace(/^\/Users\/[^/]+/, "~");
   switch (block.name) {
     case "Skill": return { code: "step.skill", arg: short(i.skill ?? i.command, 40) };
     case "Grep":
@@ -128,7 +134,7 @@ export function stepOf(block) {
 
 // Потоковый режим (stream-json): каждый вызов инструмента — шаг onStep по ходу работы; начало ответа
 // («Ответ:» / «Answer:» — формат промпта) — шаг «пишет ответ». Итог — из последнего события result.
-async function claude(args, prompt, model, domains = [], onStep) {
+async function claude(args, prompt, model, domains = [], onStep, cwd) {
   const t0 = performance.now();
   let buf = "";
   let final = null;
@@ -143,7 +149,7 @@ async function claude(args, prompt, model, domains = [], onStep) {
     if (d.type === "result") final = d;
     if (d.type !== "assistant") return;
     for (const c of d.message?.content ?? []) {
-      if (c.type === "tool_use") onStep?.(stepOf(c));
+      if (c.type === "tool_use") onStep?.(stepOf(c, cwd));
       if (c.type === "text" && !writing && /(^|\n)\s*\**\s*(Ответ|Answer)\s*:/i.test(c.text ?? "")) {
         writing = true;
         onStep?.({ code: "step.write" });
@@ -158,7 +164,7 @@ async function claude(args, prompt, model, domains = [], onStep) {
       buf = buf.slice(nl + 1);
     }
   };
-  await run("claude", ["-p", ...args, "--output-format", "stream-json", "--verbose", ...agentTools(domains)], prompt, { cwd: AGENT_DIR, timeoutMs: 180_000, onData });
+  await run("claude", ["-p", ...args, "--output-format", "stream-json", "--verbose", ...agentTools(domains)], prompt, { cwd, env: agentEnv(), timeoutMs: 180_000, onData });
   if (buf.trim()) onLine(buf);
   if (!final) throw new Error("агент не вернул результат");
   return { text: final.result?.trim() ?? "", ms: Math.round(performance.now() - t0), turns: final.num_turns, model, sessionId: final.session_id };

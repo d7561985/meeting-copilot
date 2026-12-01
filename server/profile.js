@@ -12,6 +12,8 @@ const OWN = join(ROOT, "profile");
 export const PROFILE_DIR = process.env.COPILOT_PROFILE
   ? resolve(ROOT, process.env.COPILOT_PROFILE)
   : existsSync(join(OWN, "profile.json")) ? OWN : join(ROOT, "profile.example");
+// Свой профиль (не образец из репозитория) — туда можно сохранять то, что владелец меняет в панели.
+export const OWN_PROFILE = PROFILE_DIR === OWN;
 
 const raw = JSON.parse(readFileSync(join(PROFILE_DIR, "profile.json"), "utf-8"));
 const need = (v, field) => {
@@ -49,15 +51,13 @@ export const profile = {
     : { he: "он", his: "его", him: "ему", toHim: "к нему", self: "сам", must: "он должен" },
   ge: she ? { he: "she", his: "her", him: "her" } : { he: "he", his: "his", him: "him" },
   meetNames: (o.meet_names ?? []).map(String), // как владелец подписан в Meet — это не собеседник
-  role: need(o.role, "owner.role"),
-  company: need(o.company, "owner.company"),
-  participants:
-    raw.participants ||
-    (ru
-      ? `${o.name} — ${o.role} ${o.company}. ${she ? "Её" : "Его"} реплики помечены «Я». Остальные — участники встречи.`
-      : `${o.name} is ${o.role} at ${o.company}. ${she ? "Her" : "His"} lines are marked "Me". Everyone else is a meeting participant.`),
-  agentName: raw.agent?.name || o.company,
-  agentDir: need(path(raw.agent?.dir), "agent.dir"),
+  // Роль и компания владельца — из профиля; на встрече их заменяет главная папка проекта (setActiveProject):
+  // в одной папке ты CTO Vini Studio, в другой — консультант. Без папки — снова из профиля.
+  ownerRole: need(o.role, "owner.role"),
+  ownerCompany: need(o.company, "owner.company"),
+  defaultAgentName: raw.agent?.name || o.company,
+  // Папка по умолчанию — с неё начинается каждая встреча. Необязательна: без неё встреча начинается «без проекта».
+  agentDir: path(raw.agent?.dir),
   maxAuto: Number(raw.agent?.max_auto_per_meeting ?? 12),
   agentAllow: raw.agent?.allow ?? [], // доп. права агенту, например "Bash(python3 scripts/kb.py:*)" — поиск по базе
   keyterms: raw.keyterms ?? [],
@@ -77,3 +77,21 @@ export const profile = {
   extensionId: raw.extension_id || null, // ID плагина, если загружен не из extension/ этого проекта
   replay: raw.replay?.file ? { file: path(raw.replay.file), from: raw.replay.from ?? "0:00", to: raw.replay.to ?? "999:00" } : null,
 };
+
+// Главный проект текущей встречи: {name, role} или null — встреча без проекта; undefined — ещё не выбран (тесты, запуск).
+let active;
+export function setActiveProject(p) {
+  active = p ? { name: String(p.name), role: String(p.role) } : p;
+}
+const ownParticipants = (role, company) =>
+  ru
+    ? `${o.name} — ${role} ${company}. ${she ? "Её" : "Его"} реплики помечены «Я». Остальные — участники встречи.`
+    : `${o.name} is ${role} at ${company}. ${she ? "Her" : "His"} lines are marked "Me". Everyone else is a meeting participant.`;
+Object.defineProperties(profile, {
+  role: { enumerable: true, get: () => active?.role || profile.ownerRole },
+  company: { enumerable: true, get: () => active?.name || profile.ownerCompany },
+  // Как агент подписан в панели и стенограмме: название главной папки; без папки — просто «Агент».
+  agentName: { enumerable: true, get: () => (active === null ? (ru ? "Агент" : "Agent") : active?.name || profile.defaultAgentName) },
+  // participants в профиле — твой текст для судьи, он сильнее; иначе — по роли в главной папке.
+  participants: { enumerable: true, get: () => raw.participants || ownParticipants(profile.role, profile.company) },
+});

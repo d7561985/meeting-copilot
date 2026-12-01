@@ -16,7 +16,7 @@ export const SAME_CARD_PAUSE_MS = 60_000;
 export const JUDGE_MODES = ["manual", "others", "all"];
 
 // meeting() — текущий контекст встречи (файлы, тема, карточки встречи, «горячая» сессия агента).
-const NO_MEETING = { cards: () => ({}), agentArgs: () => [], brief: () => "", webDomains: () => [], people: [], topic: "" };
+const NO_MEETING = { cards: () => ({}), agentArgs: () => [], brief: () => "", webDomains: () => [], cwd: () => undefined, people: [], topic: "" };
 
 // Кто есть кто: модель переспрашиваем раз в GUESS_EVERY новых реплик собеседников, пока есть голоса без имени.
 export const GUESS_EVERY = 8;
@@ -37,6 +37,8 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
   const dirsOnly = () => getMeeting().agentArgs({ fresh: true });
   const brief = () => getMeeting().brief?.() ?? "";
   const domains = () => getMeeting().webDomains?.() ?? [];
+  // Где запускать агента: главная папка встречи. Ветка помнит свою — уточнение продолжает сессию там же.
+  const cwd = () => getMeeting().cwd?.();
   // agent — подмена вызовов агента в тестах; по умолчанию — настоящий Claude Code.
   const ag = { auto: askAgent, now: askNow, followUp, remaining, ...agent };
   let limitShown = false; // «вопросы агенту кончились» — одной подсказкой за встречу, а не карточкой на каждую реплику
@@ -150,13 +152,13 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
       shownAt.set(d.cardId, Date.now());
     }
     const threadId = nextThread++;
-    const thread = { question: line.text, who: line.who, context, cardId: d.cardId, answer: null, sessionId: null };
+    const thread = { question: line.text, who: line.who, context, cardId: d.cardId, answer: null, sessionId: null, cwd: cwd() };
     threads.set(threadId, thread);
     broadcast({ kind: "card", threadId, who: line.who, question: line.text, cardId: d.cardId, card: d.cardId ? allCards()[d.cardId] : null, decision: d, at: Date.now() });
     if (d.route !== "agent") return;
     broadcast({ kind: "agent", threadId, state: "start", question: line.text, model: d.agentModel, typicalMs: typicalMs(), at: Date.now() });
     try {
-      const r = await ag.auto({ question: line.text, speaker: line.who, context, model: d.agentModel, extra: extra(), brief: brief(), domains: domains(), onStep: stepTo(threadId) });
+      const r = await ag.auto({ question: line.text, speaker: line.who, context, model: d.agentModel, extra: extra(), brief: brief(), domains: domains(), onStep: stepTo(threadId), cwd: thread.cwd });
       if (m !== meeting) return;
       if (r.skipped) return broadcast({ kind: "agent", threadId, state: "skipped", question: line.text, text: r.skipped, code: r.code, params: r.params });
       thread.answer = r.text;
@@ -211,6 +213,8 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
       const t = threads.get(threadId);
       if (!t || !text?.trim()) return broadcast({ kind: "error", code: "err.noThread", text: "уточнение: ветка не найдена — возможно, началась новая встреча" });
       const m = meeting;
+      // Есть сессия — продолжаем её в той папке, где она шла; нет — новая в текущей главной папке.
+      const at = t.sessionId && t.cwd ? t.cwd : cwd();
       broadcast({ kind: "followup", threadId, role: "me", text, at: Date.now() });
       broadcast({ kind: "followup", threadId, role: "agent", state: "start", typicalMs: typicalMs(), at: Date.now() });
       try {
@@ -226,9 +230,11 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
           brief: brief(),
           domains: domains(),
           onStep: stepTo(threadId, "followup"),
+          cwd: at,
         });
         if (m !== meeting) return;
         t.sessionId = r.sessionId ?? t.sessionId;
+        t.cwd = at;
         t.answer = r.text;
         noteMs(r.ms);
         log(`[уточнение ${r.ms} мс] ${text.slice(0, 60)} → ${r.text.slice(0, 60)}`);
@@ -259,14 +265,14 @@ export function createPipeline({ cards, typesafeKey, broadcast, log = console.lo
       }
       if (m !== meeting) return;
       const threadId = nextThread++;
-      const thread = { question, who, context, cardId, answer: null, sessionId: null };
+      const thread = { question, who, context, cardId, answer: null, sessionId: null, cwd: cwd() };
       threads.set(threadId, thread);
       const decision = { judge: "вручную", ms, scores: { toMe: 1 } };
       broadcast({ kind: "card", threadId, who, question, cardId, card: cardId ? allCards()[cardId] : null, decision, manual: true, at: Date.now() });
       broadcast({ kind: "agent", threadId, state: "start", question, model: "sonnet", typicalMs: typicalMs(), at: Date.now() });
       log(`[вручную] агенту: ${question.slice(0, 80)}${cardId ? " · карточка " + cardId : ""}`);
       try {
-        const r = await ag.now({ question, speaker: who, context, model: "sonnet", extra: extra(), brief: brief(), domains: domains(), onStep: stepTo(threadId) });
+        const r = await ag.now({ question, speaker: who, context, model: "sonnet", extra: extra(), brief: brief(), domains: domains(), onStep: stepTo(threadId), cwd: thread.cwd });
         if (m !== meeting) return;
         thread.answer = r.text;
         thread.sessionId = r.sessionId;

@@ -19,7 +19,7 @@ Local server (server/)
         ▼ finished utterance
   Judge (Jev by TypeSafe; without a key — Claude Haiku on your subscription): to me? which card? how hard?
         ├─ card from the bank — instantly
-        └─ agent — Claude Code on your subscription in your project folder (agent.dir), read-only
+        └─ agent — Claude Code on your subscription in the meeting's project folders, read-only
         ▼ ws://127.0.0.1:8787/ui
 Chrome side panel: the current question large, the answer, follow-ups, "earlier in the meeting", transcript
 ```
@@ -33,13 +33,14 @@ Chrome side panel: the current question large, the answer, follow-ups, "earlier 
 - **Follow-ups.** Under the answer there is a field to ask the agent more: it continues the same agent session (`claude -p --resume`), so the agent remembers the files it has read.
 - **Ask the agent explicitly.** «↗» next to any transcript line, including yours, or the ask field at the bottom — answered right away, outside the queue and the limit.
 - **Judge mode:** Manual — the judge stays silent; Others — judges their lines; All — yours too, asking "do you need a reference right now".
+- **Project folders per meeting.** The top of the Meeting context sheet shows where the agent looks for answers. Pick one folder, several, or No project; "+ Folder…" opens a Finder window, and the new folder stays in the list. The first selected folder is the main one: the agent runs in it with its CLAUDE.md and skills and reads the others, their CLAUDE.md and skills included. Click another selected folder to make it main. The main folder sets who you are at the meeting ("CTO · Vini Studio", edited in the panel and remembered per folder), which is how the judge and the agent see you. The same place shows and changes where the meeting notes go: a folder inside the project (`docs/meetings` by default, so into its repository), any other folder, or nowhere. With no project the agent answers from the meeting materials and a web search, and notes go to their own folder or nowhere. Every meeting starts with the default folder (`agent.dir`) if it exists. Change the folders and Prepare has to run again. The panel footer shows which folders the meeting uses.
 - **Meeting context — anything.** Drop any files, or type into one Add field: a link, a folder or file path (`~/…`, `file:///…`) or just text — who is coming, what it is about, numbers. Prepare: the agent reads the materials and links, searches the project and, if needed, the web, and returns the topic and up to 8 likely questions with answers and sources. They become meeting cards M1…M8, and later questions go to the warmed-up agent session.
 - **The agent thinks beyond the files.** It works out what is really being asked, searches the project, then the web (WebSearch) when the project has no answer, and marks web facts «(web)» with a link. Whole pages are opened only for links you added to the meeting; nothing internal goes into search queries.
 - **Who is speaking.** "Me" is always the microphone channel. The others: Meet captions (key `c`) if on; otherwise the names from Meet's video tiles and from your notes — one other person means every other line is theirs; otherwise a model matches Deepgram voices to names from the conversation (who addresses whom by name) every few lines, marked *by meaning*. Click any unnamed or guessed speaker in the transcript to name the voice — earlier lines and the file are relabelled.
 - **Who is talking to whom.** Every line gets an addressee — you, a participant or everyone — picked by Jev in ~0.2 s («→ Arthur»).
 - **Recognition quality.** Settings (sliders icon in the header): Economy ≈ $0.58/h — one language (Nova-3 monolingual), no name/term hints, no telling voices apart; Best ≈ $1.09/h — your language mixed with English, hints, voices told apart (the default). Switches right away, even mid-call: the Deepgram stream reconnects and one phrase at the seam may split in two. On a clean recording both levels were nearly equal; Economy mainly loses voice separation, so it suits one-to-one calls.
 - **Meetings history.** The Meetings sheet (list icon in the header) lists past meetings by title — the Meet title (calendar event), or a title made up from the transcript — with date, line count and whether it went to the knowledge base; click opens the transcript.
-- **After the meeting — into your knowledge base.** On New meeting or after 15 minutes of silence, a real meeting (20+ lines, the other side spoke) goes to the agent with `after_meeting.prompt` from the profile: by default it writes the outcome to `docs/meetings/` — who, decisions, promises with verbatim quotes and times, what changed since earlier meetings. The agent may write only where `after_meeting.allow` says.
+- **After the meeting — into your knowledge base.** On New meeting or after 15 minutes of silence, a real meeting (20+ lines, the other side spoke) goes to the agent with `after_meeting.prompt` from the profile: the outcome (who, decisions, promises with verbatim quotes and times, what changed since earlier meetings) goes where the main folder's Meeting notes setting says. The agent may write only to that folder and to `after_meeting.allow` paths; when notes are off for the folder, the agent is not called.
 - **Live status**: "listening · who is speaking" with a wave, pause (audio stops going to Deepgram and is not billed), «+» — new meeting. A new meeting also starts by itself after 15 minutes of silence.
 - **Transcript** of every meeting — `transcripts/YYYY-MM-DD_HH-MM-SS.md`: `[hh:mm:ss] **Who → To whom:** text`, and a Speakers table at the end (how each speaker was established). Download .md in the panel.
 - **Mac service**: the server runs under launchd, starts at login and after a crash; a menu-bar icon shows status and offers restart, stop, new meeting, log.
@@ -64,10 +65,10 @@ cp -r profile.example.en profile
 | `owner.role`, `owner.company` | Role and company: «CTO», «Acme» |
 | `participants` | Who is usually in your meetings — a sentence or two for the judge. Optional |
 | `agent.name` | How the agent is labelled in the panel. Defaults to the company |
-| `agent.dir` | Project folder where Claude Code answers: `~/projects/acme` |
+| `agent.dir` | The default folder every meeting starts with: `~/projects/acme`. Optional: without it a meeting starts with No project. Other folders are added in the panel and kept in `projects.json` next to the profile |
 | `agent.max_auto_per_meeting` | Automatic agent questions per meeting, 12 by default |
 | `agent.allow` | Extra narrow permissions for the agent, e.g. `Bash(python3 scripts/kb.py:*)` to search your knowledge base. Optional |
-| `after_meeting` | `{prompt, allow, min_lines}` — what the agent does with a finished meeting and where it may write. `{{transcript}}`, `{{materials}}` in the prompt. Optional |
+| `after_meeting` | `{prompt, allow, min_lines}`: what the agent does with a finished meeting. `{{transcript}}`, `{{materials}}` and `{{notes}}` (the notes folder, set in the panel for each project folder) in the prompt. `allow` is only for extra rights, such as Bash for your knowledge-base scripts. Optional |
 | `keyterms` | Colleagues' names and terms — recognition hints for Deepgram |
 | `cards` | Answer bank, path relative to the profile folder. Optional: without it everything goes to the agent |
 | `test_audio` | WAV with questions for the `/test` page. Optional |
@@ -76,7 +77,7 @@ cp -r profile.example.en profile
 
 **Answer bank** — `cards.json`: `{"A1": {"judge": "«question» — short answer for the judge", "full": "Ответ: …\nПочему: …\nФакт: …"}}`. Example — `profile.example/cards.json`.
 
-**Agent** — plain Claude Code in `agent.dir`: the better its CLAUDE.md, skills and documents, the better the answers. The question template is `server/agent-prompt.md` (`agent-prompt.en.md`). It runs in `dontAsk` mode with no MCP connectors: only what is explicitly allowed works — Read, Grep, Glob, Skill, WebSearch, WebFetch for the meeting's links, plus `agent.allow`; editing and Bash are denied. The after-meeting agent uses only the project's settings (not your global Claude Code allow rules) and may write only to `after_meeting.allow` paths.
+**Agent** — plain Claude Code in the meeting's main folder, with the other folders attached through `--add-dir` (their CLAUDE.md loads via `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`, skills load on their own): the better the CLAUDE.md, skills and documents there, the better the answers. The question template is `server/agent-prompt.md` (`agent-prompt.en.md`). It runs in `dontAsk` mode with no MCP connectors: only what is explicitly allowed works — Read, Grep, Glob, Skill, WebSearch, WebFetch for the meeting's links, plus `agent.allow`; editing and Bash are denied. The after-meeting agent uses only the project's settings (not your global Claude Code allow rules) and may write only to the notes folder and `after_meeting.allow` paths.
 
 ## Getting started
 

@@ -1,7 +1,7 @@
 // Английский профиль: npm test запускает этот файл с COPILOT_PROFILE=profile.example.en.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildJevRequest, PARTICIPANTS } from "./router.js";
+import { buildJevRequest, participants } from "./router.js";
 import { replayLines } from "./replay.js";
 import { profile } from "./profile.js";
 
@@ -11,7 +11,7 @@ test("en: судья спрашивает по-английски, имя без
   assert.equal(body.questions.to_me.instructions, "The last line is a question or request to Anna that she must answer now");
   assert.match(body.questions.to_me.criteria.true, /^Someone asks Anna about her plan/);
   assert.deepEqual(Object.keys(body.state), ["participants", "conversation", "last line", "cards"]);
-  assert.match(PARTICIPANTS, /^Anna is CTO at Acme/);
+  assert.match(participants(), /^Anna is CTO at Acme/);
 });
 
 test("en: подписи говорящих и карточки встречи — по-английски", async () => {

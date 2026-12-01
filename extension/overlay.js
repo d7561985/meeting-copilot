@@ -219,8 +219,8 @@
         current = null;
         return unmount();
       case "profile":
-        agentName = ev.agent || agentName;
         if (ev.uiLanguage) LANG = pick(ev.uiLanguage);
+        agentName = ev.agent || (LANG === "ru" ? "Агент" : "Agent"); // без проекта — просто «Агент» на языке панели
         return render();
       case "live":
         listening = ev.listening;
