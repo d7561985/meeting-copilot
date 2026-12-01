@@ -41,10 +41,20 @@ export const DEFAULT_PROMPT = {
 };
 
 // Куда можно писать — словами для агента: правила разрешений он не видит, а промпт видит.
+// also — места записи из after_meeting.allow (например, база знаний проекта): без них «только в неё» запретит их агенту.
 const WHERE = {
-  ru: (n) => `Папка итогов: ${n}. Записывать можно только в неё.`,
-  en: (n) => `Notes folder: ${n}. You may write only there.`,
+  ru: (n, also) => `Папка итогов: ${n}. Записывать можно только в неё${also.length ? ` и в ${also.join(", ")}` : ""}.`,
+  en: (n, also) => `Notes folder: ${n}. You may write only there${also.length ? ` and in ${also.join(", ")}` : ""}.`,
 };
+// Edit(/kb/**) или Write(/kb/**) → папка: «/» — от папки проекта, «//» — от корня диска.
+const writePaths = (allow, cwd) => [
+  ...new Set(
+    allow
+      .map((t) => /^(?:Edit|Write)\((\/.*?)(?:\/\*\*)?\)$/.exec(t)?.[1])
+      .filter(Boolean)
+      .map((p) => (p.startsWith("//") ? p.slice(1) : join(cwd, p))),
+  ),
+];
 
 // target — куда итоги и где запускать агента: {notes, cwd} из MeetingContext.notesTarget().
 export function fileRequest({ transcript, materials = null, target }) {
@@ -55,10 +65,11 @@ export function fileRequest({ transcript, materials = null, target }) {
   const shotNote = existsSync(shots)
     ? `\n${P.lang === "en" ? `The transcript has screenshots (lines with 📷, images in ${shots}) — open them with Read: slides often carry numbers and decisions.` : `В стенограмме есть скриншоты (строки с 📷, картинки в ${shots}) — открой их Read: на слайдах бывают цифры и решения.`}`
     : "";
+  const also = writePaths(a.allow, cwd).filter((p) => p !== notes && !p.startsWith(`${notes}/`));
   const prompt =
     (a.prompt || DEFAULT_PROMPT[P.lang]).replaceAll("{{transcript}}", transcript).replaceAll("{{materials}}", materials ?? "—").replaceAll("{{owner}}", P.name)
       .replaceAll("{{notes}}", notes) +
-    `\n\n${GUARD[P.lang]}\n${WHERE[P.lang](notes)}${shotNote}`;
+    `\n\n${GUARD[P.lang]}\n${WHERE[P.lang](notes, also)}${shotNote}`;
   // Edit(//абсолютный/путь/**) — правило для любой записи файлов (Write тоже): «//» — от корня диска.
   const inside = notes === cwd || notes.startsWith(`${cwd}/`);
   const bashAllowed = a.allow.some((t) => t.startsWith("Bash("));

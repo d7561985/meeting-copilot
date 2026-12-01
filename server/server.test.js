@@ -419,6 +419,16 @@ test("после встречи: в базу — только настоящая
   const out = fileRequest({ transcript: "/Users/x/mc/transcripts/a.md", target: { notes: "/Users/x/notes", cwd: "/Users/x/acme" } });
   assert.equal(out.args[out.args.lastIndexOf("--add-dir") + 1], "/Users/x/notes");
   assert.ok(out.args.includes("Edit(//Users/x/notes/**)"));
+  // База знаний: запись ещё и в места из after_meeting.allow — их агенту тоже называем, иначе «только в неё» их запретит.
+  const { profile: P } = await import("./profile.js");
+  const saved = P.afterMeeting.allow;
+  P.afterMeeting.allow = ["Write(/context/meetings/**)", "Edit(/private/kb/**)", "Write(/private/kb/**)", "Bash(python3 scripts/kb.py:*)"];
+  try {
+    const kb = fileRequest({ transcript: "/Users/x/mc/transcripts/a.md", target: { notes: "/Users/x/acme/context/meetings", cwd: "/Users/x/acme" } });
+    assert.match(kb.prompt, /Папка итогов: \/Users\/x\/acme\/context\/meetings\. Записывать можно только в неё и в \/Users\/x\/acme\/private\/kb\./);
+  } finally {
+    P.afterMeeting.allow = saved;
+  }
 });
 
 test("кто есть кто автоматически: модель называет голоса по смыслу; ручное имя сильнее; каждые 8 реплик", async () => {
