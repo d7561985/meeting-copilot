@@ -37,18 +37,28 @@ export function deepgramUrl({ sampleRate = 16000, keyterms = KEYTERMS, quality =
 // (UtteranceEnd) или сменился говорящий. speech_final не берём: он срабатывает на паузе 0,3 с
 // и рвёт вопрос посередине (живой звонок: «Насколько мы будем выпускать релизы | быстрее?»).
 // Запасной путь: нет новых кусков fallbackMs — отдаём, если UtteranceEnd не пришёл.
+// onPartial — фраза, пока её говорят: готовые куски и черновик Deepgram (interim) по каналу, на каждое изменение;
+// пустой текст — черновика больше нет. Панель показывает его живой строкой, чтобы было видно: слышим и распознаём.
 export class UtteranceAssembler {
-  constructor(onUtterance, { fallbackMs = 2000 } = {}) {
+  constructor(onUtterance, { fallbackMs = 2000, onPartial = null } = {}) {
     this.onUtterance = onUtterance;
+    this.onPartial = onPartial;
     this.fallbackMs = fallbackMs;
     this.parts = new Map(); // канал → [{text, speakers}]
+    this.interim = new Map(); // канал → черновик Deepgram после готовых кусков
+    this.shown = new Map(); // канал → что последним ушло в onPartial
     this.timers = new Map();
   }
   handle(msg) {
     if (msg.type === "Results") {
       const ch = msg.channel_index?.[0] ?? 0;
       const alt = msg.channel?.alternatives?.[0];
-      if (!msg.is_final || !alt?.transcript?.trim()) return;
+      if (!msg.is_final) {
+        this.interim.set(ch, alt?.transcript?.trim() ?? "");
+        return this.partial(ch);
+      }
+      this.interim.delete(ch);
+      if (!alt?.transcript?.trim()) return this.partial(ch);
       const words = alt.words ?? [];
       const part = {
         text: alt.transcript.trim(),
@@ -67,9 +77,17 @@ export class UtteranceAssembler {
       this.parts.set(ch, list);
       clearTimeout(this.timers.get(ch));
       this.timers.set(ch, setTimeout(() => this.flush(ch), this.fallbackMs).unref?.() ?? null);
+      this.partial(ch);
     } else if (msg.type === "UtteranceEnd") {
       this.flush(msg.channel?.[0] ?? 0);
     }
+  }
+  partial(ch) {
+    if (!this.onPartial) return;
+    const text = [...(this.parts.get(ch) ?? []).map((p) => p.text), this.interim.get(ch) ?? ""].join(" ").trim();
+    if (text === (this.shown.get(ch) ?? "")) return;
+    this.shown.set(ch, text);
+    this.onPartial({ channel: ch, text });
   }
   flush(ch) {
     clearTimeout(this.timers.get(ch));
@@ -82,6 +100,7 @@ export class UtteranceAssembler {
     const u = { channel: ch, speaker, text: list.map((p) => p.text).join(" ") };
     if (list[0].start !== undefined) u.start = list[0].start;
     if (list.at(-1).end !== undefined) u.end = list.at(-1).end;
+    this.shown.delete(ch); // живую строку панель убирает сама, когда приходит готовая реплика
     this.onUtterance(u);
   }
 }
@@ -98,9 +117,9 @@ function mode(arr) {
 }
 
 // Открывает поток в Deepgram. Возвращает {send(pcm), close()}.
-export function openDeepgram({ key, quality, onUtterance, onStatus, onActivity, onState }) {
+export function openDeepgram({ key, quality, onUtterance, onPartial, onStatus, onActivity, onState }) {
   const ws = new WebSocket(deepgramUrl({ quality }), { headers: { Authorization: `Token ${key}` } });
-  const asm = new UtteranceAssembler(onUtterance);
+  const asm = new UtteranceAssembler(onUtterance, { onPartial });
   const queue = [];
   let keepAlive = null;
   ws.on("open", () => {

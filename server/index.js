@@ -63,7 +63,8 @@ const broadcast = (ev) => {
 // Настройки, которые переживают перезапуск: режим судьи.
 const SETTINGS = join(ROOT, "out/settings.json");
 const settings = existsSync(SETTINGS) ? JSON.parse(readFileSync(SETTINGS, "utf-8")) : {};
-const saveSettings = () => writeFileSync(SETTINGS, JSON.stringify(settings, null, 1));
+// out/ может не быть (сервер запущен руками из свежей копии) — создаём, иначе первая же смена режима роняла сервер.
+const saveSettings = () => (mkdirSync(join(ROOT, "out"), { recursive: true }), writeFileSync(SETTINGS, JSON.stringify(settings, null, 1)));
 
 let meeting = newContext();
 // Новый контекст встречи — с папки по умолчанию.
@@ -564,6 +565,8 @@ wss.on("connection", (ws, req) => {
       }
       pipeline.onUtterance({ ...u, name });
     },
+    // Фраза, пока её говорят, — только на экран: не в стенограмму и не в историю встречи.
+    onPartial: (p) => sendAll({ kind: "partial", ...p, at: Date.now() }),
     onStatus: (text) => broadcast({ kind: "status", text }),
     onActivity: () => (live.dgAt = Date.now()),
     onState: (st) => {

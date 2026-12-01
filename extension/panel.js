@@ -54,6 +54,7 @@ function render(ev) {
     case "error": addLine("!", errText(ev), "err"); return flashHint(errText(ev));
     case "reset": resetView(); return addLine("—", ev.reason ? tr(`reset.${ev.reason}`) : ev.text, "sys");
     case "line": return onLine(ev);
+    case "partial": return onPartial(ev);
     case "card": return onCard(ev);
     case "agent": return onAgent(ev);
     case "followup": return onFollowup(ev);
@@ -311,13 +312,47 @@ function resetView() {
   showEmpty();
   $("earlierBox").hidden = true;
   $("log").replaceChildren();
+  partials.clear();
   $("lineCount").textContent = "0";
 }
 
 // ---------- Стенограмма ----------
 function onLine(ev) {
   if (ev.channel !== 0) state.lastThem = { who: whoLabel(ev.who), at: Date.now() };
+  dropPartial(ev.channel); // фраза договорена — живую строку заменяет готовая реплика
   addLine(whoLabel(ev.who), ev.text, ev.channel === 0 ? "me" : "", ev.id, ev);
+}
+
+// Живая строка: фраза, пока её говорят, — дописывается по мере распознавания. Одна на канал, всегда внизу.
+// Кто говорит в канале «они», станет известно с готовой репликой — пока просто «Собеседник».
+const partials = new Map(); // канал → li
+function onPartial(ev) {
+  if (!ev.text) return dropPartial(ev.channel);
+  let li = partials.get(ev.channel);
+  const log = $("log");
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  if (!li) {
+    li = el("li", `partial${ev.channel === 0 ? " me" : ""}`);
+    li.append(el("span", "who", `${ev.channel === 0 ? tr("me") : tr("speaker")}:`), el("span", "txt"), typing());
+    li.title = tr("partial.title");
+    partials.set(ev.channel, li);
+  }
+  li.querySelector(".txt").textContent = ev.text;
+  log.append(li); // в самый низ, после готовых реплик
+  if (atBottom) log.scrollTop = log.scrollHeight;
+  updateLogHint();
+}
+function dropPartial(ch) {
+  partials.get(ch)?.remove();
+  partials.delete(ch);
+  updateLogHint();
+}
+// Пустая стенограмма во время прослушивания — подсказка, что всё работает и текст вот-вот появится.
+function updateLogHint() {
+  const listening = state.live?.listening && !state.muted;
+  const empty = !state.lines && !partials.size;
+  $("logHint").hidden = !(listening && empty);
+  $("logHint").textContent = tr("log.waiting");
 }
 
 // Скриншот в стенограмме — миниатюра на его секунду; клик — крупно в новой вкладке.
@@ -438,9 +473,11 @@ function addLine(who, text, cls, lineId, ev = null) {
   const log = $("log");
   const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   log.append(li);
+  for (const p of partials.values()) log.append(p); // живые строки остаются внизу
   if (atBottom) log.scrollTop = log.scrollHeight;
   state.lines += cls === "sys" || cls === "err" ? 0 : 1;
   $("lineCount").textContent = String(state.lines);
+  updateLogHint();
 }
 
 // ---------- Живой статус, пауза, имена ----------
@@ -449,6 +486,8 @@ function renderLive(ev) {
   state.muted = ev.muted;
   const listening = ev.listening;
   const st = !listening ? "off" : ev.muted ? "paused" : ev.dg !== "open" ? "connecting" : ev.dgActive ? "active" : "idle";
+  if (st === "off" || st === "paused") for (const ch of [...partials.keys()]) dropPartial(ch); // не слушаем — черновику неоткуда дописываться
+  updateLogHint();
   $("live").className = `live ${st}`;
   $("liveText").textContent = tr(`live.${st}`);
   const fresh = Date.now() - state.lastThem.at < 4000;

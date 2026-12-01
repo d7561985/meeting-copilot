@@ -25,6 +25,22 @@ test("Deepgram: пауза 0,3 с внутри вопроса фразу не р
   assert.deepEqual(got, [{ channel: 1, speaker: 1, text: "Насколько мы будем выпускать релизы быстрее?" }]);
 });
 
+test("Deepgram: живая строка — готовые куски и черновик по ходу речи; пустой итог черновик убирает", () => {
+  const got = [];
+  const partial = [];
+  const a = new UtteranceAssembler((u) => got.push(u.text), { onPartial: (p) => partial.push([p.channel, p.text]) });
+  a.handle(results(1, "Когда", { isFinal: false }));
+  a.handle(results(1, "Когда релиз", { isFinal: false }));
+  a.handle(results(1, "Когда релиз", { isFinal: false })); // то же — не шлём повторно
+  a.handle(results(1, "Когда релиз?", { speakers: [1, 1] }));
+  a.handle(results(1, "и кто", { isFinal: false }));
+  a.handle(results(0, "Сейчас", { isFinal: false }));
+  a.handle(results(0, "", { isFinal: true })); // Deepgram передумал: в канале «я» ничего
+  a.handle({ type: "UtteranceEnd", channel: [1, 2], last_word_end: 3 });
+  assert.deepEqual(partial, [[1, "Когда"], [1, "Когда релиз"], [1, "Когда релиз?"], [1, "Когда релиз? и кто"], [0, "Сейчас"], [0, ""]]);
+  assert.deepEqual(got, ["Когда релиз?"], "готовая фраза — как раньше, без черновика");
+});
+
 test("Deepgram: сменился говорящий — закрываем фразу прежнего", () => {
   const got = [];
   const a = new UtteranceAssembler((u) => got.push(u));

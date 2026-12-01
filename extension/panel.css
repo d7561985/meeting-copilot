@@ -242,3 +242,9 @@ textarea { width: 100%; margin-top: 8px; resize: vertical; }
 .pi-ask { margin-bottom: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--acc); }
 .pi-ask > b { font-size: 12px; }
 .pi-ask .pi-form { background: transparent; padding: 6px 0 0; }
+
+/* Живая строка стенограммы: фраза, пока её говорят. */
+.lines li.partial { color: var(--mute); font-style: italic; }
+.lines li.partial .who { font-style: normal; }
+.lines li.partial .typing { flex: none; margin: 0 0 0 4px; }
+.log-hint { margin: 0 4px 8px; font-size: 12px; color: var(--mute); }

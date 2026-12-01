@@ -43,8 +43,10 @@
       <div id="earlier" class="list"></div>
     </section>
 
-    <details id="transcriptBox" class="tbox">
+    <!-- Стенограмма раскрыта сразу: ради неё всё и работает. Внизу — живая строка: что распознаётся прямо сейчас. -->
+    <details id="transcriptBox" class="tbox" open>
       <summary><span data-i18n="transcript">Стенограмма</span><span class="muted" id="lineCount">0</span></summary>
+      <p id="logHint" class="log-hint" hidden></p>
       <ol id="log" class="list lines"></ol>
     </details>
   </main>
