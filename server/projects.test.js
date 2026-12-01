@@ -26,7 +26,7 @@ test("папки проектов: список запоминается; нов
     mkdirSync(`${home}/notes`);
     const file = `${home}/state/projects.json`;
     const s = new Projects(file);
-    assert.deepEqual(s.list[0], { dir: profile.agentDir, name: "Acme", role: "CTO", notes: "docs/meetings" }, "папка по умолчанию — из профиля");
+    assert.deepEqual(s.list[0], { dir: profile.agentDir, name: "Acme", role: "CTO", notes: "docs/meetings", chosen: true }, "папка по умолчанию и её итоги — из профиля (agent.notes)");
     assert.deepEqual(s.initial(), [], "папки по умолчанию нет на диске — встреча начинается без проекта");
     assert.throws(() => s.add("/etc"), /домашней/);
     assert.throws(() => s.add(`${home}/nope`), /нет такой папки/);
@@ -34,8 +34,12 @@ test("папки проектов: список запоминается; нов
     assert.equal(a, `${home}/projects/a`);
     assert.equal(s.add(a), a, "та же папка второй раз в список не попадает");
     assert.equal(s.list.length, 2);
+    assert.deepEqual([s.find(a).notes, s.find(a).chosen], [null, false], "новая папка: куда итоги — ещё не выбрано, пока не пишем");
     s.edit(a, { role: "Fractional CTO", name: "A Corp" });
-    assert.equal(s.notesAbs(s.find(a)), `${home}/projects/a/docs/meetings`, "по умолчанию — в репозиторий проекта");
+    assert.equal(s.find(a).chosen, false, "роль — не выбор итогов");
+    s.edit(a, { notes: "docs/meetings" });
+    assert.equal(s.notesAbs(s.find(a)), `${home}/projects/a/docs/meetings`, "выбрал — в репозиторий проекта");
+    assert.equal(s.find(a).chosen, true);
     s.edit(a, { notes: "~/notes" });
     assert.equal(s.notesAbs(s.find(a)), `${home}/notes`);
     s.edit(a, { notes: null });
@@ -45,7 +49,7 @@ test("папки проектов: список запоминается; нов
     s.setNoneNotes(`${home}/notes`);
     assert.throws(() => s.forget(profile.agentDir), /по умолчанию/);
     const again = new Projects(file);
-    assert.deepEqual(again.find(a), { dir: a, name: "A Corp", role: "Fractional CTO", notes: null }, "перечитали с диска");
+    assert.deepEqual(again.find(a), { dir: a, name: "A Corp", role: "Fractional CTO", notes: null, chosen: true }, "перечитали с диска");
     assert.equal(again.notesAbs(null), `${home}/notes`);
     const v = again.view([a]);
     assert.equal(v.list.find((f) => f.dir === a).short, "~/projects/a");
@@ -62,7 +66,7 @@ test("встреча и папки: главная — рабочая, оста�
     const s = new Projects(null);
     const a = s.add(`${home}/a`);
     const b = s.add(`${home}/b`);
-    s.edit(a, { name: "A Corp", role: "Fractional CTO" });
+    s.edit(a, { name: "A Corp", role: "Fractional CTO", notes: "docs/meetings" });
     const m = new MeetingContext(mkdtempSync(`${home}/mc-`), s);
     assert.deepEqual(m.projects, [], "папки по умолчанию нет — без проекта");
     assert.equal(m.cwd(), m.dir, "без проекта агент работает в папке встречи");
@@ -77,6 +81,9 @@ test("встреча и папки: главная — рабочая, оста�
     assert.match(m.brief(), /главная — A Corp/);
     assert.deepEqual(m.notesTarget(), { notes: `${a}/docs/meetings`, cwd: a, project: "A Corp" });
     assert.equal(m.setProjects([a, b]), false, "то же самое — без сброса");
+    m.setProjects([b]);
+    assert.equal(m.notesTarget().notes, null, "у новой папки итоги не выбраны — не пишем");
+    m.setProjects([a, b]);
     try {
       setActiveProject(m.main());
       assert.deepEqual([profile.role, profile.company, profile.agentName], ["Fractional CTO", "A Corp", "A Corp"]);

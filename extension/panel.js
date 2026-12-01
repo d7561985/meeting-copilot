@@ -60,6 +60,7 @@ function render(ev) {
     case "addressee": return onAddressee(ev);
     case "rename": return onRename(ev);
     case "filed": return onFiled(ev);
+    case "folder-ask": return onFolderAsk(ev);
     case "progress": return onProgress(ev);
     case "shot": return onShot(ev);
     case "heard": return flashHint(tr("heard", whoLabel(ev.who), ev.question.length > 90 ? `${ev.question.slice(0, 90)}…` : ev.question, tr(`kind.${ev.type}`)));
@@ -584,9 +585,18 @@ function renderContext(c) {
 }
 
 // ---------- Папки проектов встречи ----------
+// Сервер добавил папку из Finder, а куда писать итоги по ней, ещё не выбрано: спрашиваем сразу, в листе контекста.
+function onFolderAsk(ev) {
+  projEdit = { what: "notes", dir: ev.dir, ask: true };
+  openSheet(true);
+  if (folders) renderFolderInfo();
+}
+
 // Выбор — на эту встречу (первая — главная), список и настройки папок (роль, куда итоги) — запоминаются сервером.
 let folders = null; // последнее состояние с сервера
-let projEdit = null; // что правим у главной папки: "role" | "notes" — пока правим, сервер форму не перерисовывает
+// Что правим: {what: "role" | "notes", dir} — у главной папки; ask — новая папка, спрашиваем, куда итоги.
+// Пока правим, сервер форму не перерисовывает.
+let projEdit = null;
 const mainOf = (f) => f.list.find((x) => x.dir === f.selected[0]) ?? null;
 const foldersShort = (f) => {
   const m = mainOf(f);
@@ -598,7 +608,8 @@ function renderFolders(f) {
   const before = folders && mainOf(folders)?.dir;
   folders = f;
   const main = mainOf(f);
-  if (projEdit && (main?.dir ?? null) !== (before ?? null)) projEdit = null; // сменилась главная — правка не про неё
+  // Сменилась главная — правка не про неё; вопрос о новой папке живёт, пока папка в списке.
+  if (projEdit && (projEdit.ask ? !f.list.some((x) => x.dir === projEdit.dir) : (main?.dir ?? null) !== (before ?? null))) projEdit = null;
   const chips = f.list.map((x) => {
     const at = f.selected.indexOf(x.dir);
     if (at < 0) {
@@ -641,15 +652,23 @@ function renderFolderInfo() {
     r.append(...kids);
     return r;
   };
-  const edit = (what) => {
-    const b = el("button", "link", tr("proj.edit"));
-    b.addEventListener("click", () => ((projEdit = what), renderFolderInfo()));
+  const edit = (what, label = tr("proj.edit")) => {
+    const b = el("button", "link", label);
+    b.addEventListener("click", () => ((projEdit = { what, dir: main?.dir ?? null }), renderFolderInfo()));
     return b;
   };
+  const editing = (what) => projEdit && !projEdit.ask && projEdit.what === what;
   const out = [];
+  // Только что добавленная папка: сразу спросить, куда писать итоги встреч, где она главная.
+  const asked = projEdit?.ask && f.afterMeeting ? f.list.find((x) => x.dir === projEdit.dir) : null;
+  if (asked) {
+    const box = el("div", "pi-ask");
+    box.append(el("b", null, tr("proj.ask", asked.name)), notesForm(asked));
+    out.push(box);
+  }
   if (main) {
     out.push(row(el("span", "pi-k", `${tr("proj.you")}:`), el("span", "pi-v", `${main.role} · ${main.name}`), edit("role")));
-    if (projEdit === "role") out.push(roleForm(main));
+    if (editing("role")) out.push(roleForm(main));
   } else {
     out.push(row(el("span", "pi-v off", tr("proj.noneDesc"))));
   }
@@ -657,12 +676,15 @@ function renderFolderInfo() {
   const notesRow = row(el("span", "pi-k", `${tr("proj.notes")}:`));
   if (!f.afterMeeting) notesRow.append(el("span", "pi-v off", tr("proj.notes.disabled")));
   else {
-    notesRow.append(el("span", `pi-v${abs ? "" : " off"}`, abs ?? tr("proj.notes.off")));
-    if (main?.inProject) notesRow.append(el("span", "pi-tag", tr("proj.notes.repo")));
-    notesRow.append(edit("notes"));
+    if (main && !main.chosen) notesRow.append(el("span", "pi-v off", tr("proj.notes.unset")), edit("notes", tr("proj.notes.choose")));
+    else {
+      notesRow.append(el("span", `pi-v${abs ? "" : " off"}`, abs ?? tr("proj.notes.off")));
+      if (main?.inProject) notesRow.append(el("span", "pi-tag", tr("proj.notes.repo")));
+      notesRow.append(edit("notes"));
+    }
   }
   out.push(notesRow);
-  if (projEdit === "notes" && f.afterMeeting) out.push(notesForm(main));
+  if (editing("notes") && f.afterMeeting) out.push(notesForm(main));
   const extra = f.selected.slice(1).map((d) => f.list.find((x) => x.dir === d)?.name).filter(Boolean);
   if (extra.length) out.push(el("div", "pi-note", tr("proj.alsoReads", extra.join(", "))));
   if (main) {
@@ -709,11 +731,12 @@ function roleForm(main) {
 }
 
 // Куда итоги: в папку проекта (путь внутри, в репозиторий), в другую папку (Finder) или никуда.
-// У встречи без проекта — только своя папка или никуда.
+// main — папка, о которой спрашиваем; null — встреча без проекта: только своя папка или никуда.
+// Ещё не выбрано — предлагаем docs/meetings внутри проекта.
 function notesForm(main) {
   const form = el("form", "pi-form");
   const cur = main ? main.notes : folders.none.notes;
-  const now = !cur ? "off" : main && main.inProject ? "repo" : "folder";
+  const now = main && !main.chosen ? "repo" : !cur ? "off" : main && main.inProject ? "repo" : "folder";
   const opt = (value, label) => {
     const l = el("label");
     const r = Object.assign(el("input"), { type: "radio", name: "notes", value, checked: value === now });

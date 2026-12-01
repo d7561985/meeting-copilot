@@ -460,6 +460,8 @@ wss.on("connection", (ws, req) => {
             console.log(`[status] папка в списке: ${tilde(dir)}`);
             meeting.setProjects([...meeting.projects.filter((d) => d !== dir), dir]);
             sendContext();
+            // Куда писать итоги по этой папке, ещё не выбрано — панель сразу спрашивает.
+            if (!projects.find(dir).chosen) ws.send(JSON.stringify({ kind: "folder-ask", dir }));
           })
           .catch(projErr);
       }

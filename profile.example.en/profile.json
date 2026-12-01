@@ -10,6 +10,7 @@
   "agent": {
     "name": "Acme",
     "dir": "~/projects/acme",
+    "notes": "docs/meetings",
     "max_auto_per_meeting": 12
   },
   "keyterms": [
@@ -25,9 +26,5 @@
   "cards": "cards.json",
   "replay": {
     "file": "replay-sample.txt"
-  },
-  "after_meeting": {
-    "prompt": "A meeting has ended. Meeting Copilot transcript: {{transcript}} — lines «[hh:mm:ss] **Who → To whom:** text», time is the Mac clock; at the end, a «Speakers» table (how each speaker was established). Meeting materials: {{materials}}.\nWrite the outcome to {{notes}}/<YYYY-MM-DD>-<topic>.md: who was there, what it was about, which decisions were made, who promised what and by when — each with a verbatim quote and the time from the transcript. If {{notes}} has earlier meetings, note what changed against them (decision revised, deadline moved, promise kept).\nAn empty or test meeting (no people, decisions or promises) — write nothing and reply «Skipping: <why>».\nReply in up to 60 words: what you wrote and where you are unsure of the speaker.",
-    "min_lines": 20
   }
 }

@@ -3,13 +3,13 @@
 // Первая выбранная — главная: агент запускается в ней (её CLAUDE.md, скилы, настройки), остальные он читает
 // (--add-dir). У каждой папки — кто ты на встрече (роль и название) и куда агент пишет итоги встречи:
 // относительный путь — внутри папки проекта (в репозиторий), абсолютный — любая папка в доме, null — не писать.
-// У встречи без проекта — своя настройка итогов: папка или не писать.
+// Папка по умолчанию берёт это из профиля (agent.notes); новую папку панель сразу спрашивает, куда итоги,
+// и пока не выбрано (chosen: false) — итоги не пишутся. У встречи без проекта — своя настройка: папка или не писать.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, sep } from "node:path";
 import { profile as P } from "./profile.js";
 
-export const DEFAULT_NOTES = "docs/meetings";
 const fail = (code, text, ...params) => Object.assign(new Error(text), { code, params });
 const insideHome = (p) => p === homedir() || p.startsWith(homedir() + sep);
 // Путь для показа: /Users/x/projects/a → ~/projects/a.
@@ -46,11 +46,18 @@ export class Projects {
     const saved = file && existsSync(file) ? JSON.parse(readFileSync(file, "utf-8")) : {};
     this.list = (saved.folders ?? []).filter((f) => f?.dir).map((f) => ({
       dir: f.dir, name: clip(f.name, 60) || basename(f.dir), role: clip(f.role, 60) || P.ownerRole, notes: f.notes ?? null,
+      chosen: f.chosen !== false,
     }));
     this.noneNotes = saved.none?.notes ?? null;
-    // Папка по умолчанию из профиля всегда в списке и первой.
+    // Папка по умолчанию из профиля всегда в списке и первой; куда итоги — agent.notes из профиля.
     if (P.agentDir && !this.find(P.agentDir)) {
-      this.list.unshift({ dir: P.agentDir, name: P.defaultAgentName, role: P.ownerRole, notes: P.afterMeeting ? DEFAULT_NOTES : null });
+      let notes = null;
+      try {
+        notes = checkNotes(P.agentNotes);
+      } catch (e) {
+        console.log(`[status] agent.notes в профиле: ${e.message} — итоги для папки по умолчанию не пишутся`);
+      }
+      this.list.unshift({ dir: P.agentDir, name: P.defaultAgentName, role: P.ownerRole, notes, chosen: true });
     }
   }
 
@@ -63,11 +70,11 @@ export class Projects {
     return P.agentDir && isDir(P.agentDir) ? [P.agentDir] : [];
   }
 
-  // Новая папка из Finder: роль — из профиля, итоги — в docs/meetings внутри неё, если итоги вообще пишутся.
+  // Новая папка из Finder: роль — из профиля; куда итоги — ещё не выбрано: панель спросит, а пока не пишем.
   add(raw) {
     const dir = checkFolder(raw);
     if (!this.find(dir)) {
-      this.list.push({ dir, name: basename(dir), role: P.ownerRole, notes: P.afterMeeting ? DEFAULT_NOTES : null });
+      this.list.push({ dir, name: basename(dir), role: P.ownerRole, notes: null, chosen: false });
       this.save();
     }
     return dir;
@@ -79,7 +86,7 @@ export class Projects {
     if (!f) throw fail("err.proj.unknown", "такой папки нет в списке");
     if (name !== undefined) f.name = clip(name, 60) || f.name;
     if (role !== undefined) f.role = clip(role, 60) || f.role;
-    if (notes !== undefined) f.notes = checkNotes(notes);
+    if (notes !== undefined) (f.notes = checkNotes(notes)), (f.chosen = true);
     this.save();
     return f;
   }
@@ -108,7 +115,7 @@ export class Projects {
     return {
       list: this.list.map((f) => ({
         dir: f.dir, short: tilde(f.dir), name: f.name, role: f.role, notes: f.notes, notesAbs: tilde(this.notesAbs(f)),
-        inProject: Boolean(f.notes) && !isAbsolute(f.notes), isDefault: f.dir === P.agentDir, missing: !isDir(f.dir),
+        inProject: Boolean(f.notes) && !isAbsolute(f.notes), chosen: f.chosen, isDefault: f.dir === P.agentDir, missing: !isDir(f.dir),
       })),
       selected,
       none: { notes: this.noneNotes, notesAbs: tilde(this.noneNotes) },
@@ -119,7 +126,7 @@ export class Projects {
   save() {
     if (!this.file) return;
     mkdirSync(dirname(this.file), { recursive: true });
-    const folders = this.list.map(({ dir, name, role, notes }) => ({ dir, name, role, notes }));
+    const folders = this.list.map(({ dir, name, role, notes, chosen }) => ({ dir, name, role, notes, ...(chosen ? {} : { chosen: false }) }));
     writeFileSync(this.file, `${JSON.stringify({ folders, none: { notes: this.noneNotes } }, null, 2)}\n`);
   }
 }

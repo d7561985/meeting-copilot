@@ -58,21 +58,26 @@ export const profile = {
   defaultAgentName: raw.agent?.name || o.company,
   // Папка по умолчанию — с неё начинается каждая встреча. Необязательна: без неё встреча начинается «без проекта».
   agentDir: path(raw.agent?.dir),
+  // Куда пишутся итоги встреч с этой папкой: путь внутри проекта ("docs/meetings"), своя папка ("~/notes")
+  // или null — не писать. Старые профили без поля, но с after_meeting писали в docs/meetings — так и оставляем.
+  agentNotes: raw.agent && "notes" in raw.agent ? raw.agent.notes : raw.after_meeting ? "docs/meetings" : null,
   maxAuto: Number(raw.agent?.max_auto_per_meeting ?? 12),
   agentAllow: raw.agent?.allow ?? [], // доп. права агенту, например "Bash(python3 scripts/kb.py:*)" — поиск по базе
   keyterms: raw.keyterms ?? [],
   cards: path(raw.cards),
   testAudio: path(raw.test_audio),
-  // После встречи — передать стенограмму агенту в его базу: prompt, права allow, порог min_lines, auto, model.
-  afterMeeting: raw.after_meeting?.prompt
-    ? {
-        prompt: raw.after_meeting.prompt,
-        allow: raw.after_meeting.allow ?? [],
-        minLines: Number(raw.after_meeting.min_lines ?? 20),
-        auto: raw.after_meeting.auto !== false,
-        model: raw.after_meeting.model ?? "sonnet",
-      }
-    : null,
+  // После встречи — передать стенограмму агенту в его базу. Куда — решает папка проекта (agent.notes, в панели —
+  // «Итоги встречи»), что писать — встроенный промпт (after.js). В профиле всё необязательно: prompt — свой текст
+  // вместо встроенного, allow — доп. права (Bash для скриптов базы), min_lines, model; after_meeting: false — выключить.
+  afterMeeting: raw.after_meeting === false || raw.after_meeting?.auto === false
+    ? null
+    : {
+        prompt: raw.after_meeting?.prompt || null,
+        allow: raw.after_meeting?.allow ?? [],
+        minLines: Number(raw.after_meeting?.min_lines ?? 20),
+        auto: true,
+        model: raw.after_meeting?.model ?? "sonnet",
+      },
   uiLanguage: raw.ui_language || null, // язык панели вместо языка браузера: "ru" или "en"
   extensionId: raw.extension_id || null, // ID плагина, если загружен не из extension/ этого проекта
   replay: raw.replay?.file ? { file: path(raw.replay.file), from: raw.replay.from ?? "0:00", to: raw.replay.to ?? "999:00" } : null,

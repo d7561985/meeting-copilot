@@ -396,7 +396,9 @@ test("после встречи: в базу — только настоящая
   assert.ok(args.slice(args.indexOf("--disallowedTools") + 1).includes("WebFetch"));
   assert.match(prompt, /Стенограмма Meeting Copilot: \/Users\/x\/mc\/transcripts\/2026-11-27_10-00-00\.md/);
   assert.match(prompt, /Материалы встречи: —/);
-  assert.match(prompt, /Записывать можно только в папку \/Users\/x\/acme\/docs\/meetings/);
+  assert.match(prompt, /Папка итогов: \/Users\/x\/acme\/docs\/meetings\. Записывать можно только в неё\./);
+  assert.match(prompt, /в новый файл <ГГГГ-ММ-ДД>-<тема>\.md в папке итогов/, "промпт встроенный: в профиле его нет, путь не вшит");
+  assert.doesNotMatch(prompt, /\{\{/, "подстановок не осталось");
   // Итоги — в папку вне проекта: агенту нужен к ней доступ.
   const out = fileRequest({ transcript: "/Users/x/mc/transcripts/a.md", target: { notes: "/Users/x/notes", cwd: "/Users/x/acme" } });
   assert.equal(out.args[out.args.lastIndexOf("--add-dir") + 1], "/Users/x/notes");

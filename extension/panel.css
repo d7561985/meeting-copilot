@@ -239,3 +239,6 @@ textarea { width: 100%; margin-top: 8px; resize: vertical; }
 .pi-form label { display: flex; align-items: center; gap: 6px; }
 .pi-form .acts { display: flex; gap: 10px; align-items: center; }
 .pi-form .btn { min-height: 28px; font-size: 12px; }
+.pi-ask { margin-bottom: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--acc); }
+.pi-ask > b { font-size: 12px; }
+.pi-ask .pi-form { background: transparent; padding: 6px 0 0; }
