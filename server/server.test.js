@@ -431,6 +431,83 @@ test("после встречи: в базу — только настоящая
   }
 });
 
+test("кнопка «Встреча закончилась»: пустая — нечего; куда итоги не выбрано — спросить; выключены — закрыть; иначе — писать без порога реплик", async () => {
+  const { endAction, shouldFile } = await import("./after.js");
+  const { profile: P } = await import("./profile.js");
+  const target = { notes: "/Users/x/acme/docs/meetings", cwd: "/Users/x/acme" };
+  const nowhere = { notes: null, cwd: "/Users/x/acme" };
+  assert.equal(endAction({ lines: 0 }, target), "empty", "реплик нет — сохранять нечего, встречу не закрываем");
+  assert.equal(endAction({ lines: 3, them: 0 }, target), "file", "владелец сказал «закончилась» — пишем и короткую");
+  assert.equal(endAction({ lines: 3 }, nowhere), "ask", "куда писать не выбрано — спросить, а не молча не писать");
+  assert.equal(endAction({ lines: 3 }, nowhere, { ask: false }), "off", "уже ответил «никуда» — просто закрыть");
+  assert.equal(shouldFile({ lines: 3, them: 0 }, target, { manual: true }), true, "кнопка — без порога 20 реплик и без «говорил не только владелец»");
+  assert.equal(shouldFile({ lines: 3, them: 0 }, target), false, "авто — с порогом, как раньше");
+  assert.equal(shouldFile({ lines: 0 }, target, { manual: true }), false);
+  assert.equal(shouldFile({ lines: 3 }, nowhere, { manual: true }), false, "некуда — не пишем и по кнопке");
+  const saved = P.afterMeeting;
+  P.afterMeeting = null;
+  try {
+    assert.equal(endAction({ lines: 3 }, target), "off", "after_meeting: false в профиле — итоги выключены, встречу просто закрываем");
+  } finally {
+    P.afterMeeting = saved;
+  }
+});
+
+test("запись итогов: шаги агента — по ходу, «записано» — только файлы, которые есть на диске; ошибка агента — ошибка", async () => {
+  const { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync, chmodSync, existsSync, readFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { fileMeeting } = await import("./after.js");
+  const root = realpathSync(mkdtempSync(`${tmpdir()}/filed-`)); // /var → /private/var: как увидит его claude
+  const bin = `${root}/bin`;
+  const notes = `${root}/acme/docs/meetings`;
+  mkdirSync(bin, { recursive: true });
+  // Подставной claude: печатает поток stream-json как настоящий и сам пишет файл итогов (FAKE_MODE — сценарий).
+  writeFileSync(`${bin}/claude`, `#!/usr/bin/env node
+const fs = require("node:fs");
+const notes = process.env.FAKE_NOTES, file = notes + "/2026-12-03-plan.md", mode = process.env.FAKE_MODE;
+const say = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+process.stdin.resume();
+process.stdin.on("end", () => {
+  say({ type: "system", subtype: "init" });
+  say({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: process.cwd() + "/CLAUDE.md" } }] } });
+  say({ type: "assistant", message: { content: [{ type: "tool_use", name: "Write", input: { file_path: file, content: "x" } }] } });
+  if (mode === "ok") fs.writeFileSync(file, "# План\\n");
+  const denials = mode === "denied" ? [{ tool_name: "Write", tool_input: { file_path: file } }] : [];
+  say({ type: "result", is_error: mode === "error", subtype: mode === "error" ? "error_max_turns" : "success",
+    result: mode === "error" ? "" : "Записал итоги: план релиза.", num_turns: 3, permission_denials: denials });
+});
+`);
+  chmodSync(`${bin}/claude`, 0o755);
+  const transcript = `${root}/transcripts/2026-12-03_10-00-00.md`;
+  mkdirSync(`${root}/transcripts`, { recursive: true });
+  writeFileSync(transcript, "# Встреча — 03.12.2026 10:00:00\n\n[10:00:01] **Пётр:** Релиз в пятницу.\n\n");
+  const target = { notes, cwd: `${root}/acme` };
+  mkdirSync(target.cwd, { recursive: true });
+  const env = { PATH: process.env.PATH, FAKE_NOTES: process.env.FAKE_NOTES, FAKE_MODE: process.env.FAKE_MODE };
+  process.env.PATH = `${bin}:${process.env.PATH}`;
+  process.env.FAKE_NOTES = notes;
+  try {
+    process.env.FAKE_MODE = "ok";
+    const steps = [];
+    const r = await fileMeeting({ transcript, target, outDir: `${root}/out`, onStep: (s) => steps.push(s) });
+    assert.deepEqual(steps, [{ code: "step.read", arg: "CLAUDE.md" }, { code: "step.save", arg: "docs/meetings/2026-12-03-plan.md" }], "шаги — по ходу, пути от папки проекта");
+    assert.deepEqual(r.files, [`${notes}/2026-12-03-plan.md`]);
+    assert.equal(r.text, "Записал итоги: план релиза.");
+    assert.match(readFileSync(`${root}/out/2026-12-03_10-00-00.md`, "utf-8"), /Files: .*2026-12-03-plan\.md/, "в отчёте — какой файл записан");
+
+    process.env.FAKE_MODE = "denied";
+    rmSync(`${notes}/2026-12-03-plan.md`);
+    const d = await fileMeeting({ transcript, target });
+    assert.deepEqual(d.files, [], "запись отклонена — файла нет, «записано» не говорим");
+    assert.ok(!existsSync(`${notes}/2026-12-03-plan.md`));
+
+    process.env.FAKE_MODE = "error";
+    await assert.rejects(fileMeeting({ transcript, target }), /error_max_turns/, "агент упал — панель покажет ошибку и «Повторить»");
+  } finally {
+    for (const [k, v] of Object.entries(env)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+  }
+});
+
 test("кто есть кто автоматически: модель называет голоса по смыслу; ручное имя сильнее; каждые 8 реплик", async () => {
   const { createPipeline, GUESS_EVERY } = await import("./pipeline.js");
   const events = [];

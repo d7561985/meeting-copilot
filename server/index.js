@@ -5,7 +5,7 @@
 import { createServer } from "node:http";
 import { readFileSync, readdirSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { renderHtml, zipMeeting } from "./export.js";
-import { extname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { openDeepgram } from "./deepgram.js";
@@ -20,7 +20,7 @@ import { OWN_PROFILE, PROFILE_DIR, profile, setActiveProject } from "./profile.j
 import { Projects, tilde } from "./projects.js";
 import { execFile } from "node:child_process";
 import { extensionIdFor, makeGuard } from "./guard.js";
-import { fileMeeting, shouldFile } from "./after.js";
+import { endAction, fileMeeting, shouldFile } from "./after.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
@@ -44,7 +44,8 @@ const ui = new Set();
 // События текущей встречи — новая или переоткрытая панель получает их сразу и видит ветки и стенограмму.
 let history = [];
 let lastActivity = 0;
-const KEEP_EVENTS = new Set(["line", "card", "agent", "followup", "addressee", "rename", "filed", "progress", "shot"]);
+// Ход записи итогов (filed) сюда не входит: он переживает новую встречу и хранится отдельно (filings).
+const KEEP_EVENTS = new Set(["line", "card", "agent", "followup", "addressee", "rename", "progress", "shot", "ended"]);
 // Сколько реплик на текущей встрече — решает, отдавать ли её в базу после конца.
 let stats = { lines: 0, them: 0 };
 const filed = new Set(); // стенограммы, уже отданные агенту
@@ -153,37 +154,102 @@ function stamp() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
 }
 
+// Запись итогов: стенограмма → её состояние для панели. Событие полное, а не приращение: панель, открытая позже,
+// видит то же самое. state: title — придумываю название; agent — агент пишет итоги (step — его текущий шаг);
+// done — записано (files); skipped — агент ничего не записал (text — почему); error — ошибка, можно повторить.
+const filings = new Map(); // путь стенограммы → {ev, target, materials, files}
+// «Обычно ~N мин» на полоске записи — медиана прошлых записей; пока их нет — по отчётам агента в out/filed.
+let filedMs = settings.filedMs ?? pastFiledMs();
+function pastFiledMs() {
+  const dir = join(ROOT, "out/filed");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((f) => f.endsWith(".md")).sort().slice(-20)
+    .map((f) => readFileSync(join(dir, f), "utf-8"))
+    .filter((t) => !/Пропускаю|Skipping/.test(t))
+    .map((t) => Number(/^— (\d+) s,/m.exec(t)?.[1]) * 1000)
+    .filter((ms) => ms > 0);
+}
+const typicalFiledMs = () => (filedMs.length ? [...filedMs].sort((a, b) => a - b)[Math.floor(filedMs.length / 2)] : 150_000);
+function sendFiling(path, patch) {
+  const f = filings.get(path);
+  if (!f) return; // вытеснена из списка, пока агент ещё работал: панели о ней уже не говорим
+  f.ev = { ...f.ev, ...patch, at: Date.now() };
+  sendAll(f.ev);
+}
+async function runFiling(path, titled = Promise.resolve()) {
+  const f = filings.get(path);
+  f.files = [];
+  sendFiling(path, { state: "title", startedAt: Date.now(), typicalMs: typicalFiledMs(), step: null, text: null, files: [], dismissed: false });
+  await titled;
+  const h = Transcript.header(path);
+  sendFiling(path, { state: "agent", title: h.generic ? "" : h.title });
+  try {
+    const r = await fileMeeting({ transcript: path, materials: f.materials, outDir: join(ROOT, "out/filed"), target: f.target, onStep: (step) => sendFiling(path, { step }) });
+    console.log(`[status] база: ${Math.round(r.ms / 1000)} с, ходов ${r.turns}, файлов ${r.files.length}${r.denied.length ? `, отказов ${r.denied.length}: ${r.denied.join("; ").slice(0, 300)}` : ""} — ${r.text.slice(0, 200)}`);
+    f.files = r.files;
+    if (r.files.length) {
+      filedMs = [...filedMs, r.ms].slice(-20);
+      settings.filedMs = filedMs;
+      saveSettings();
+    }
+    sendFiling(path, { state: r.files.length ? "done" : "skipped", text: r.text, ms: r.ms, step: null,
+      files: r.files.map((x) => ({ name: basename(x), dir: tilde(dirname(x)) })) });
+  } catch (e) {
+    console.log(`[status] база: ошибка — ${e.message.slice(0, 300)}`);
+    sendFiling(path, { state: "error", text: e.message.slice(0, 300), step: null });
+  }
+}
+
+// Чем закрыта текущая стенограмма без новой встречи: кнопкой «Встреча закончилась» или тишиной. Следующая реплика
+// начнёт новую встречу — с подписью, почему.
+let closedBy = null;
 // Конец встречи: дописать стенограмму (таблица «Говорящие») и, если встреча настоящая, отдать агенту в его базу.
-function handOff(reason) {
+// manual — владелец нажал «Встреча закончилась»: итоги — туда, что выбрано у встречи сейчас, без порога реплик.
+function handOff(reason, { manual = false } = {}) {
   const path = transcript.finish();
   const s = stats;
   stats = { lines: 0, them: 0 };
   if (!path || filed.has(path)) return;
   filed.add(path);
+  closedBy = manual ? "ended" : "silence";
   // Нет названия из Meet — придумываем по содержанию (Haiku), чтобы в истории встреча была не просто датой.
   const titled = Transcript.header(path).generic && s.lines >= 6
     ? makeTitle(readFileSync(path, "utf-8")).then((t) => (Transcript.retitle(path, t), console.log(`[status] название встречи: ${t}`)), (e) => console.log(`[status] название: ${e.message.slice(0, 120)}`))
     : Promise.resolve();
-  const target = lastTarget ?? meeting.notesTarget();
+  // Авто (тишина, новая встреча) — куда было выбрано на последней реплике; кнопка — что выбрано сейчас.
+  const target = manual ? meeting.notesTarget() : lastTarget ?? meeting.notesTarget();
   lastTarget = null;
-  if (!shouldFile(s, target)) {
+  if (!shouldFile(s, target, { manual })) {
     return s.lines && console.log(`[status] встреча не в базу (${reason}): реплик ${s.lines}, собеседника ${s.them}${target.notes ? "" : ", итоги для этих папок не пишутся"}`);
   }
   const materials = meeting.files.length ? meeting.dir : null;
-  const notes = tilde(target.notes);
-  console.log(`[status] встреча → база (${reason}): ${path} → ${notes}`);
-  broadcast({ kind: "filed", state: "start", path, notes, at: Date.now() });
-  titled
-    .then(() => fileMeeting({ transcript: path, materials, outDir: join(ROOT, "out/filed"), target }))
-    .then((r) => {
-      console.log(`[status] база: ${Math.round(r.ms / 1000)} с, ходов ${r.turns}${r.denied.length ? `, отказов ${r.denied.length}: ${r.denied.join("; ").slice(0, 300)}` : ""} — ${r.text.slice(0, 200)}`);
-      broadcast({ kind: "filed", state: "done", path, notes, text: r.text, ms: r.ms, at: Date.now() });
-    })
-    .catch((e) => {
-      console.log(`[status] база: ошибка — ${e.message.slice(0, 300)}`);
-      broadcast({ kind: "filed", state: "error", path, notes, text: e.message.slice(0, 300), at: Date.now() });
-    });
+  console.log(`[status] встреча → база (${reason}): ${path} → ${tilde(target.notes)}`);
+  filings.set(path, { ev: { kind: "filed", path, notes: tilde(target.notes), manual }, target, materials, files: [] });
+  while (filings.size > 5) filings.delete(filings.keys().next().value);
+  runFiling(path, titled);
 }
+
+// Кнопка «Встреча закончилась»: закрыть стенограмму и сразу записать итоги туда, что выбрано у встречи сейчас.
+// Панель видит каждый шаг: ended — встреча закрыта, filed — ход записи. Куда писать, для главной папки ещё
+// не выбрано — панель спрашивает, а запись начнётся сама, как только владелец ответит (endAsked).
+let endAsked = false;
+function endMeeting(ws, { answered = false } = {}) {
+  const reply = (ev) => ws?.readyState === 1 && ws.send(JSON.stringify(ev));
+  if (!transcript.path || filed.has(transcript.path)) return reply({ kind: "end", state: "empty" });
+  const main = meeting.main();
+  const act = endAction(stats, meeting.notesTarget(), { ask: !answered && (main ? !main.chosen : true) });
+  console.log(`[status] кнопка «Встреча закончилась»: ${act}`);
+  if (act === "empty") return reply({ kind: "end", state: "empty" });
+  if (act === "ask") {
+    endAsked = true;
+    return reply({ kind: "end", state: "ask", dir: main?.dir ?? null });
+  }
+  endAsked = false;
+  handOff("кнопка «Встреча закончилась»", { manual: true });
+  broadcast({ kind: "ended", at: Date.now(), ...(act === "off" ? { off: profile.afterMeeting ? "folder" : "profile" } : {}) });
+}
+// Владелец ответил, куда писать итоги, после нажатия «Встреча закончилась» — закрываем и пишем.
+const afterNotesChosen = (ws) => endAsked && endMeeting(ws, { answered: true });
 // Тишина дольше 15 минут — встреча закончилась: отдаём её в базу, не дожидаясь следующего звука.
 setInterval(() => {
   if (stats.lines && Date.now() - lastActivity > NEW_MEETING_AFTER_MS) handOff("тишина больше 15 минут");
@@ -193,6 +259,8 @@ setInterval(() => {
 // reason — для журнала и стенограммы, code — для панели (reset.button | panel | silence | replay).
 function newMeeting(reason, code) {
   handOff(reason);
+  endAsked = false;
+  closedBy = null;
   pipeline.newMeeting();
   speakerNames.reset();
   history = [];
@@ -401,6 +469,11 @@ wss.on("connection", (ws, req) => {
     ws.on("close", () => ui.delete(ws));
     ws.send(JSON.stringify(profileEvent()));
     for (const ev of history) ws.send(JSON.stringify(ev));
+    // Запись итогов: идущая — всегда, законченная — полчаса, пока её не убрали с панели.
+    for (const f of filings.values()) {
+      if (!f.ev.state || f.ev.dismissed) continue;
+      if (["title", "agent"].includes(f.ev.state) || Date.now() - f.ev.at < 30 * 60_000) ws.send(JSON.stringify(f.ev));
+    }
     // Конец пересылки прошлого: оверлей показывает только то, что пришло после этой метки.
     ws.send(JSON.stringify({ kind: "history-end" }));
     ws.on("message", (raw) => {
@@ -420,6 +493,12 @@ wss.on("connection", (ws, req) => {
       if (msg.type === "name-speaker") pipeline.nameSpeaker(Number(msg.speaker), msg.name);
       if (msg.type === "followup") pipeline.onFollowUp(Number(msg.threadId), String(msg.text ?? "").slice(0, 2000));
       if (msg.type === "new-meeting") newMeeting("кнопка в панели", "panel");
+      if (msg.type === "end-meeting") endMeeting(ws);
+      // Полоска записи итогов: повторить после ошибки, показать файл в Finder, убрать полоску (у всех панелей).
+      const filing = typeof msg.path === "string" ? filings.get(msg.path) : null;
+      if (msg.type === "filed-retry" && filing?.ev.state === "error") runFiling(msg.path);
+      if (msg.type === "filed-open" && filing?.files[0] && process.platform === "darwin") execFile("open", ["-R", filing.files[0]], () => {});
+      if (msg.type === "filed-dismiss" && filing && !["title", "agent"].includes(filing.ev.state)) sendFiling(msg.path, { dismissed: true });
       if (msg.type === "ask") pipeline.askExplicit({ lineId: Number(msg.lineId) || null, text: String(msg.text ?? "") });
       if (msg.type === "judge-mode") {
         settings.judgeMode = pipeline.setMode(msg.mode);
@@ -474,6 +553,7 @@ wss.on("connection", (ws, req) => {
           projErr(e);
         }
         sendContext();
+        if (msg.notes !== undefined) afterNotesChosen(ws);
       }
       // Итоги — в другую папку (Finder): dir — папка проекта, null — встреча без проекта.
       if (msg.type === "notes-pick") {
@@ -485,6 +565,7 @@ wss.on("connection", (ws, req) => {
             else projects.setNoneNotes(p);
             console.log(`[status] итоги ${dir ? tilde(dir) : "встреч без проекта"} → ${tilde(p)}`);
             sendContext();
+            afterNotesChosen(ws);
           })
           .catch(projErr);
       }
@@ -495,6 +576,7 @@ wss.on("connection", (ws, req) => {
           projErr(e);
         }
         sendContext();
+        afterNotesChosen(ws);
       }
       if (msg.type === "project-forget") {
         try {
@@ -557,8 +639,11 @@ wss.on("connection", (ws, req) => {
     key: env.DEEPGRAM_API_KEY,
     quality: quality(),
     onUtterance: (u) => {
-      // Встреча уже отдана в базу по тишине, а разговор продолжился — это новая встреча.
-      if (filed.has(transcript.path)) newMeeting("звук после паузы больше 15 минут", "silence");
+      // Встреча уже закрыта (кнопкой или тишиной), а разговор продолжился — это новая встреча.
+      if (filed.has(transcript.path)) {
+        if (closedBy === "ended") newMeeting("звук после кнопки «Встреча закончилась»", "ended");
+        else newMeeting("звук после паузы больше 15 минут", "silence");
+      }
       let name = null;
       if (u.channel === CHANNEL_THEM && marks.length && u.start !== undefined) {
         name = speakerNames.nameFor({ speaker: u.speaker, startAt: wallOf(u.start), endAt: wallOf(u.end) });

@@ -18,6 +18,7 @@ const state = {
   lastThem: { who: "", at: 0 },
   live: { listening: false },
   muted: false,
+  ended: false, // встреча закрыта кнопкой «Завершить» — кнопку прячем до новой встречи
 };
 
 // ---------- Связь с сервером ----------
@@ -53,6 +54,8 @@ function render(ev) {
     case "status": return;
     case "error": addLine("!", errText(ev), "err"); return flashHint(errText(ev));
     case "reset": resetView(); return addLine("—", ev.reason ? tr(`reset.${ev.reason}`) : ev.text, "sys");
+    case "end": return onEnd(ev);
+    case "ended": return onEnded(ev);
     case "line": return onLine(ev);
     case "partial": return onPartial(ev);
     case "card": return onCard(ev);
@@ -314,6 +317,10 @@ function resetView() {
   $("log").replaceChildren();
   partials.clear();
   $("lineCount").textContent = "0";
+  state.ended = false;
+  endAsk = false;
+  renderEndBtn();
+  renderFilings();
 }
 
 // ---------- Стенограмма ----------
@@ -376,15 +383,147 @@ function onShot(ev) {
   if (Date.now() - ev.at < 5000) flashHint(tr("shot.saved", time));
 }
 
-// Прошлая встреча уходит в базу знаний агента: начало, итог (первая строка отчёта) или ошибка.
-function onFiled(ev) {
-  const text =
-    ev.state === "start" ? tr("filed.start", ev.notes ?? "")
-    : ev.state === "done" ? tr("filed.done", (ev.text ?? "").split("\n").find((l) => l.trim()) ?? "", tr("min", Math.max(1, Math.round(ev.ms / 60000))), ev.notes ?? "")
-    : tr("filed.error", ev.text ?? "");
-  addLine("—", text, "sys");
-  flashHint(text);
+// ---------- «Завершить» и запись итогов ----------
+// Одно нажатие: сервер закрывает стенограмму и сразу пишет итоги туда, что выбрано у встречи. Куда — не выбрано:
+// сервер просит спросить (end: ask) — открываем вопрос в контексте встречи, запись начнётся сама после ответа.
+// Пока идёт встреча, «Завершить» стоит на месте «+»: две кнопки «закончить» рядом путают, а узкой панели не хватает
+// места на статус. Закончили — «+» снова на месте (новая встреча вручную).
+let endAsk = false;
+const renderEndBtn = () => {
+  const show = !state.ended && state.lines > 0;
+  $("endMeeting").hidden = !show;
+  $("endMeeting").disabled = false;
+  $("newMeeting").hidden = show;
+};
+$("endMeeting").addEventListener("click", (e) => {
+  e.currentTarget.disabled = true;
+  send({ type: "end-meeting" });
+});
+function onEnd(ev) {
+  renderEndBtn();
+  if (ev.state === "empty") return flashHint(tr("end.empty"));
+  if (ev.state === "ask") {
+    endAsk = true;
+    renderFilings();
+    // Тот же вопрос, что при новой папке; встреча без проекта — форма «куда итоги» сразу открыта.
+    projEdit = ev.dir ? { what: "notes", dir: ev.dir, ask: true } : { what: "notes", dir: null };
+    endAskSheet = true;
+    openSheet(true);
+    if (folders) renderFolderInfo();
+  }
 }
+function onEnded(ev) {
+  state.ended = true;
+  endAsk = false;
+  renderEndBtn();
+  renderFilings();
+  const time = new Date(ev.at).toTimeString().slice(0, 5);
+  addLine("—", ev.off ? tr(`ended.off.${ev.off}`) : tr("ended.line", time), "sys");
+  if (ev.off) flashHint(tr(`ended.off.${ev.off}`));
+  if (endAskSheet) (openSheet(false), (endAskSheet = false));
+}
+let endAskSheet = false; // лист контекста открыли ради вопроса «куда итоги» — после ответа закрываем
+
+// Ход записи итогов от сервера: полное состояние каждой записи (путь стенограммы → событие).
+// Полоска живёт поверх встреч: новая встреча её не стирает, убирает только ✕.
+const filings = new Map();
+function onFiled(ev) {
+  filings.set(ev.path, ev);
+  renderFilings();
+}
+// Мин:сек для «идёт», «~N мин» для «обычно».
+const clockOf = (ms) => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+const roughOf = (ms) => (ms >= 90_000 ? tr("fl.m", Math.round(ms / 60_000)) : tr("fl.s", Math.round(ms / 1000)));
+// Сколько залить: честной доли выполнения у агента нет, поэтому заливка идёт от времени против обычного
+// и не доходит до конца, пока агент не закончил: к обычному сроку ~2/3, дальше — всё медленнее.
+const fillOf = (f) => {
+  if (!["title", "agent"].includes(f.state)) return 100;
+  const x = (Date.now() - (f.startedAt ?? Date.now())) / (f.typicalMs || 150_000);
+  return Math.max(4, Math.round(95 * (1 - Math.exp(-1.2 * x))));
+};
+const ACTIVE = new Set(["title", "agent"]);
+function renderFilings() {
+  const box = $("filing");
+  const rows = [];
+  if (endAsk) {
+    const r = el("div", "fl");
+    r.dataset.state = "ask";
+    const head = el("div", "fl-head");
+    const choose = el("button", "link", tr("end.ask.btn"));
+    choose.addEventListener("click", () => ((endAskSheet = true), openSheet(true)));
+    const acts = el("span", "fl-acts");
+    acts.append(choose);
+    head.append(el("span", "fl-ico", "?"), el("span", "fl-title", tr("end.ask")), acts);
+    r.append(head, el("div", "fl-sub", tr("end.ask.sub")));
+    rows.push(r);
+  }
+  const list = [...filings.values()].filter((f) => f.state && !f.dismissed).sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0)).slice(0, 2);
+  for (const f of list) {
+    const r = el("div", "fl");
+    r.dataset.state = f.state;
+    r.dataset.path = f.path;
+    const head = el("div", "fl-head");
+    const ico = el("span", "fl-ico", f.state === "done" ? "✓" : f.state === "error" ? "!" : f.state === "skipped" ? "–" : "");
+    const title = el("span", "fl-title", tr(`fl.${f.state}`));
+    const time = el("span", "fl-time");
+    time.textContent = ACTIVE.has(f.state) ? tr("fl.eta", clockOf(Date.now() - f.startedAt), roughOf(f.typicalMs)) : f.ms ? tr("fl.took", roughOf(f.ms)) : "";
+    head.append(ico, title, time);
+    const acts = el("span", "fl-acts");
+    if (f.state === "done" && f.files?.length) {
+      const open = el("button", "link", tr("fl.open"));
+      open.addEventListener("click", () => send({ type: "filed-open", path: f.path }));
+      acts.append(open);
+    }
+    if (f.state === "error") {
+      const retry = el("button", "link", tr("fl.retry"));
+      retry.addEventListener("click", () => send({ type: "filed-retry", path: f.path }));
+      acts.append(retry);
+    }
+    if (!ACTIVE.has(f.state)) {
+      const x = el("button", "fl-x", "✕");
+      x.title = tr("fl.close");
+      x.setAttribute("aria-label", tr("fl.close"));
+      x.addEventListener("click", () => send({ type: "filed-dismiss", path: f.path }));
+      acts.append(x);
+    }
+    if (acts.childNodes.length) head.append(acts);
+    const bar = el("div", "fl-bar");
+    const fill = el("i");
+    fill.style.width = `${fillOf(f)}%`;
+    bar.append(fill);
+    r.append(head, bar);
+    // Куда и что: «Тема» → папка итогов; по ходу — текущий шаг агента; в конце — записанный файл и отчёт агента.
+    const where = `${f.title ? `«${f.title}» → ` : "→ "}${f.notes ?? ""}`;
+    if (f.state === "done") {
+      for (const file of f.files ?? []) {
+        const line = el("div", "fl-file");
+        line.title = `${file.dir}/${file.name}`;
+        line.append("📄 ", el("b", null, file.name), ` → ${file.dir}`);
+        r.append(line);
+      }
+    } else r.append(el("div", "fl-sub", where));
+    if (ACTIVE.has(f.state)) {
+      const step = f.state === "title" ? tr("fl.title.sub") : f.step ? tr(f.step.code, f.step.arg ?? "") : tr("fl.start");
+      r.append(el("div", "fl-sub step", step));
+    }
+    if (!ACTIVE.has(f.state) && f.text) r.append(el("p", "fl-text", f.text));
+    rows.push(r);
+  }
+  box.replaceChildren(...rows);
+  box.hidden = !rows.length;
+}
+// Идёт запись — время и заливка раз в секунду, без перерисовки всей полоски.
+setInterval(() => {
+  for (const r of document.querySelectorAll("#filing .fl")) {
+    const f = filings.get(r.dataset.path);
+    if (!f || !ACTIVE.has(f.state)) continue;
+    r.querySelector(".fl-time").textContent = tr("fl.eta", clockOf(Date.now() - f.startedAt), roughOf(f.typicalMs));
+    r.querySelector(".fl-bar i").style.width = `${fillOf(f)}%`;
+  }
+}, 1000);
 
 // Кому адресована реплика — «→ имя» после говорящего.
 function onAddressee(ev) {
@@ -477,6 +616,7 @@ function addLine(who, text, cls, lineId, ev = null) {
   if (atBottom) log.scrollTop = log.scrollHeight;
   state.lines += cls === "sys" || cls === "err" ? 0 : 1;
   $("lineCount").textContent = String(state.lines);
+  if (state.lines === 1) renderEndBtn();
   updateLogHint();
 }
 

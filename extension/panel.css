@@ -47,6 +47,49 @@ button { cursor: pointer; }
 .icon-btn[aria-pressed="true"] { background: var(--warn); color: #fff; }
 .icon-btn.armed { background: var(--bad); color: #fff; }
 .top #mute { margin-left: auto; }
+.top .end-btn:not([hidden]) { margin-left: auto; }
+.top .end-btn:not([hidden]) + #mute { margin-left: 0; }
+.end-btn { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 28px; padding: 0 11px 0 10px; margin-right: 2px;
+  border: 0; border-radius: 999px; background: var(--card); box-shadow: 0 0 0 1px var(--line); color: var(--fg);
+  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.end-btn svg { color: var(--bad); }
+.end-btn:hover { background: var(--bad); box-shadow: none; color: #fff; }
+.end-btn:hover svg { color: #fff; }
+.end-btn:disabled { opacity: .5; cursor: default; }
+
+/* ---------- Запись итогов: полоска под шапкой ---------- */
+.filing { display: grid; gap: 6px; margin: 0 14px 8px; }
+.fl { padding: 9px 11px 10px; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--line); font-size: 12px; min-width: 0; }
+.fl-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.fl-ico { flex: none; width: 14px; height: 14px; display: grid; place-items: center; font-size: 11px; font-weight: 700; border-radius: 50%; }
+.fl[data-state="title"] .fl-ico, .fl[data-state="agent"] .fl-ico { border: 2px solid var(--acc-bg); border-top-color: var(--acc); animation: spin .8s linear infinite; }
+.fl[data-state="done"] .fl-ico { background: var(--ok); color: #fff; }
+.fl[data-state="error"] .fl-ico { background: var(--bad); color: #fff; }
+.fl[data-state="skipped"] .fl-ico, .fl[data-state="ask"] .fl-ico { background: var(--warn); color: #fff; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.fl-title { font-weight: 600; white-space: nowrap; }
+.fl-time { color: var(--mute); white-space: nowrap; font-variant-numeric: tabular-nums; margin-left: auto; }
+.fl-acts { display: flex; gap: 2px; flex: none; }
+.fl-acts .link { font-size: 12px; color: var(--acc); text-decoration: none; padding: 2px 4px; white-space: nowrap; }
+.fl-acts .link:hover { text-decoration: underline; }
+.fl-x { width: 22px; height: 22px; border: 0; border-radius: 6px; background: transparent; color: var(--mute); cursor: pointer; flex: none; }
+.fl-x:hover { background: var(--soft); color: var(--fg); }
+.fl-bar { position: relative; height: 3px; margin: 7px 0 6px; border-radius: 2px; background: var(--soft); overflow: hidden; }
+.fl-bar i { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 2px; background: var(--acc); transition: width .9s linear; }
+.fl-bar i::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent);
+  transform: translateX(-100%); animation: shimmer 1.4s ease-in-out infinite; }
+.fl[data-state="done"] .fl-bar i { background: var(--ok); }
+.fl[data-state="done"] .fl-bar i::after, .fl[data-state="error"] .fl-bar i::after, .fl[data-state="skipped"] .fl-bar i::after { display: none; }
+.fl[data-state="error"] .fl-bar i { background: var(--bad); }
+.fl[data-state="skipped"] .fl-bar i { background: var(--warn); }
+@keyframes shimmer { to { transform: translateX(100%); } }
+.fl-sub { color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+.fl-sub.step { color: var(--fg); }
+.fl-file { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-file b { font-weight: 600; }
+.fl-text { margin: 5px 0 0; color: var(--mute); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.fl[data-state="ask"] .fl-head { flex-wrap: wrap; }
+@media (prefers-reduced-motion: reduce) { .fl-ico, .fl-bar i::after { animation: none !important; } .fl-bar i { transition: none; } }
 .top .icon-btn { width: 30px; }
 
 /* ---------- Настройки: качество распознавания ---------- */

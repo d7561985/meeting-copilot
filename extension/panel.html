@@ -13,6 +13,11 @@
       <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
       <span id="liveText" data-i18n="live.off">Не слушаю</span><span id="liveWho" class="who-live"></span>
     </span>
+    <!-- «Встреча закончилась»: одно нажатие — стенограмма закрыта, итоги пишутся туда, что выбрано у встречи. -->
+    <button id="endMeeting" class="end-btn" hidden data-i18n-title="end.title">
+      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" rx="2" fill="currentColor"/></svg>
+      <span data-i18n="end">Завершить</span>
+    </button>
     <button id="mute" class="icon-btn" data-i18n-aria="mute" data-i18n-title="mute.title">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="3" width="3" height="10" rx="1"/><rect x="9" y="3" width="3" height="10" rx="1"/></svg>
     </button>
@@ -27,6 +32,8 @@
     </button>
   </header>
   <p id="hint" class="hint-line" hidden></p>
+  <!-- Запись итогов: что делается сейчас, сколько идёт и обычно, куда; потом — какой файл записан. -->
+  <section id="filing" class="filing" hidden aria-live="polite"></section>
 
   <div class="seg" role="radiogroup" data-i18n-aria="seg">
     <button role="radio" data-mode="manual" aria-checked="false" data-i18n="mode.manual" data-i18n-title="mode.manual.title">Вручную</button>

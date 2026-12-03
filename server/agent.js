@@ -118,6 +118,10 @@ export function stepOf(block, cwd = "") {
     case "Grep":
     case "Glob": return { code: "step.search", arg: short(i.pattern) };
     case "Read": return { code: "step.read", arg: short(rel(i.file_path), 70) };
+    // Запись — только у агента итогов встречи (агенту ответов Edit и Write запрещены).
+    case "Write":
+    case "Edit":
+    case "MultiEdit": return { code: "step.save", arg: short(rel(i.file_path), 70) };
     case "WebSearch": return { code: "step.web", arg: short(i.query) };
     case "WebFetch": {
       let host = "";
@@ -132,13 +136,11 @@ export function stepOf(block, cwd = "") {
   }
 }
 
-// Потоковый режим (stream-json): каждый вызов инструмента — шаг onStep по ходу работы; начало ответа
-// («Ответ:» / «Answer:» — формат промпта) — шаг «пишет ответ». Итог — из последнего события result.
-async function claude(args, prompt, model, domains = [], onStep, cwd) {
-  const t0 = performance.now();
+// Потоковый режим (stream-json): onBlock — каждый блок ответа модели по ходу работы (вызов инструмента, текст).
+// Итог — последнее событие result. Общий для агента ответов и агента итогов встречи.
+export async function streamClaude(args, prompt, { cwd, env, timeoutMs, onBlock } = {}) {
   let buf = "";
   let final = null;
-  let writing = false;
   const onLine = (line) => {
     let d;
     try {
@@ -147,14 +149,7 @@ async function claude(args, prompt, model, domains = [], onStep, cwd) {
       return;
     }
     if (d.type === "result") final = d;
-    if (d.type !== "assistant") return;
-    for (const c of d.message?.content ?? []) {
-      if (c.type === "tool_use") onStep?.(stepOf(c, cwd));
-      if (c.type === "text" && !writing && /(^|\n)\s*\**\s*(Ответ|Answer)\s*:/i.test(c.text ?? "")) {
-        writing = true;
-        onStep?.({ code: "step.write" });
-      }
-    }
+    if (d.type === "assistant") for (const c of d.message?.content ?? []) onBlock?.(c);
   };
   const onData = (chunk) => {
     buf += chunk;
@@ -164,8 +159,25 @@ async function claude(args, prompt, model, domains = [], onStep, cwd) {
       buf = buf.slice(nl + 1);
     }
   };
-  await run("claude", ["-p", ...args, "--output-format", "stream-json", "--verbose", ...agentTools(domains)], prompt, { cwd, env: agentEnv(), timeoutMs: 180_000, onData });
+  // Формат — сразу за -p: списки инструментов (--allowedTools a b c) идут последними и тянут за собой всё до конца.
+  await run("claude", ["-p", "--output-format", "stream-json", "--verbose", ...args], prompt, { cwd, env, timeoutMs, onData });
   if (buf.trim()) onLine(buf);
   if (!final) throw new Error("агент не вернул результат");
+  return final;
+}
+
+// Агент ответов: каждый вызов инструмента — шаг onStep; начало ответа («Ответ:» / «Answer:» — формат промпта) —
+// шаг «пишет ответ».
+async function claude(args, prompt, model, domains = [], onStep, cwd) {
+  const t0 = performance.now();
+  let writing = false;
+  const onBlock = (c) => {
+    if (c.type === "tool_use") onStep?.(stepOf(c, cwd));
+    if (c.type === "text" && !writing && /(^|\n)\s*\**\s*(Ответ|Answer)\s*:/i.test(c.text ?? "")) {
+      writing = true;
+      onStep?.({ code: "step.write" });
+    }
+  };
+  const final = await streamClaude([...args, ...agentTools(domains)], prompt, { cwd, env: agentEnv(), timeoutMs: 180_000, onBlock });
   return { text: final.result?.trim() ?? "", ms: Math.round(performance.now() - t0), turns: final.num_turns, model, sessionId: final.session_id };
 }

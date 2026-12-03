@@ -8,13 +8,26 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { profile as P } from "./profile.js";
-import { run } from "./router.js";
+import { stepOf, streamClaude } from "./agent.js";
 
 // Отдавать ли встречу в базу: есть настройка, авто не выключено, реплик хватает, говорил не только владелец
-// и у встречи есть куда писать итоги (target.notes).
-export function shouldFile({ lines = 0, them = 0 } = {}, target = null) {
+// и у встречи есть куда писать итоги (target.notes). manual — владелец сам нажал «Встреча закончилась»:
+// встреча настоящая по его слову — порог реплик и «говорил не только владелец» не проверяем.
+export function shouldFile({ lines = 0, them = 0 } = {}, target = null, { manual = false } = {}) {
   const a = P.afterMeeting;
-  return Boolean(a) && a.auto && lines >= a.minLines && them > 0 && Boolean(target?.notes);
+  if (!a || !a.auto || !target?.notes) return false;
+  return manual ? lines > 0 : lines >= a.minLines && them > 0;
+}
+
+// Кнопка «Встреча закончилась»: что сделать сейчас.
+// empty — реплик нет, сохранять нечего; ask — куда писать итоги главной папки, ещё не выбрано: панель спрашивает,
+// встреча пока не закрывается; off — итоги не пишутся (выключены в профиле или для папки) — встречу просто
+// закрываем; file — закрыть и записать итоги. ask: false — владелец уже ответил на вопрос «куда»: не спрашиваем снова.
+export function endAction({ lines = 0 } = {}, target = null, { ask = true } = {}) {
+  if (!lines) return "empty";
+  if (!P.afterMeeting) return "off";
+  if (target?.notes) return "file";
+  return ask ? "ask" : "off";
 }
 
 const GUARD = {
@@ -73,7 +86,7 @@ export function fileRequest({ transcript, materials = null, target }) {
   // Edit(//абсолютный/путь/**) — правило для любой записи файлов (Write тоже): «//» — от корня диска.
   const inside = notes === cwd || notes.startsWith(`${cwd}/`);
   const bashAllowed = a.allow.some((t) => t.startsWith("Bash("));
-  const args = ["-p", "--model", a.model, "--output-format", "json", "--permission-mode", "dontAsk", "--strict-mcp-config",
+  const args = ["--model", a.model, "--permission-mode", "dontAsk", "--strict-mcp-config",
     "--setting-sources", "project",
     "--add-dir", dirname(transcript), ...(materials ? ["--add-dir", materials] : []), ...(inside ? [] : ["--add-dir", notes]),
     "--allowedTools", "Read", "Grep", "Glob", "Skill", `Edit(/${notes}/**)`, ...a.allow,
@@ -81,23 +94,36 @@ export function fileRequest({ transcript, materials = null, target }) {
   return { args, prompt };
 }
 
+// Агент пишет итоги в потоковом режиме: каждый вызов инструмента — шаг onStep (читает стенограмму, смотрит прошлые
+// встречи, пишет файл), чтобы панель показывала, что идёт работа. files — файлы, которые агент действительно записал
+// (вызов записи не отклонён и файл есть на диске): по ним панель говорит «записано» или «ничего не записал».
 // Отчёт агента — в out/filed/<имя стенограммы>, чтобы его можно было перечитать.
-export async function fileMeeting({ transcript, materials = null, outDir, target }) {
+const WRITES = new Set(["Write", "Edit", "MultiEdit"]);
+export async function fileMeeting({ transcript, materials = null, outDir, target, onStep }) {
   const { args, prompt } = fileRequest({ transcript, materials, target });
   mkdirSync(target.notes, { recursive: true });
   const t0 = performance.now();
-  const raw = await run("claude", args, prompt, { cwd: target.cwd, timeoutMs: 20 * 60_000 });
-  const d = JSON.parse(raw);
+  const touched = new Set();
+  const onBlock = (c) => {
+    if (c.type !== "tool_use") return;
+    onStep?.(stepOf(c, target.cwd));
+    if (WRITES.has(c.name) && c.input?.file_path) touched.add(c.input.file_path);
+  };
+  const d = await streamClaude(args, prompt, { cwd: target.cwd, timeoutMs: 20 * 60_000, onBlock });
+  const deniedPaths = new Set((d.permission_denials ?? []).map((x) => x.tool_input?.file_path).filter(Boolean));
   const r = {
     text: d.result?.trim() ?? "",
     notes: target.notes,
+    files: [...touched].filter((f) => !deniedPaths.has(f) && existsSync(f)),
     ms: Math.round(performance.now() - t0),
     turns: d.num_turns,
     denied: (d.permission_denials ?? []).map((x) => `${x.tool_name} ${x.tool_input?.file_path ?? x.tool_input?.command ?? ""}`.trim()),
   };
+  if (d.is_error) throw new Error(r.text || d.subtype || "агент закончил с ошибкой");
   if (outDir) {
     mkdirSync(outDir, { recursive: true });
     writeFileSync(join(outDir, basename(transcript)), `# ${basename(transcript)}\n\n${r.text}\n\n— ${Math.round(r.ms / 1000)} s, ${r.turns} turns` +
+      (r.files.length ? `\n\nFiles: ${r.files.join("; ")}` : "") +
       (r.denied.length ? `\n\nDenied: ${r.denied.join("; ")}\n` : "\n"));
   }
   return r;
