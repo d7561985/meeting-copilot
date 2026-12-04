@@ -59,6 +59,19 @@ const WHERE = {
   ru: (n, also) => `Папка итогов: ${n}. Записывать можно только в неё${also.length ? ` и в ${also.join(", ")}` : ""}.`,
   en: (n, also) => `Notes folder: ${n}. You may write only there${also.length ? ` and in ${also.join(", ")}` : ""}.`,
 };
+// Какие команды Bash разрешены — тоже словами: режим dontAsk отказывает всему, что не в списке (cd с «;», циклы,
+// heredoc, mkdir, cp), и текст отказа звучит как «Bash закрыт». 04.12 агент после одного такого отказа бросал и
+// разрешённые скрипты базы: проверки не запускались, встреча не записывалась.
+const BASH = {
+  ru: (cmds) => `Bash — только эти команды, каждая отдельным вызовом: ${cmds.map((c) => `\`${c} …\``).join(", ")}. ` +
+    "Без `cd`, `;`, `&&`, `|`, циклов и heredoc — иначе отказ. Файлы читай и ищи Read, Grep, Glob. " +
+    "Отказ одной команды не закрывает остальные: разрешённые из списка работают.",
+  en: (cmds) => `Bash — only these commands, each in its own call: ${cmds.map((c) => `\`${c} …\``).join(", ")}. ` +
+    "No `cd`, `;`, `&&`, `|`, loops or heredocs — they are refused. Read and search files with Read, Grep, Glob. " +
+    "One refused command does not close the others: the listed ones still work.",
+};
+// Bash(python3 scripts/kb.py:*) → «python3 scripts/kb.py».
+const bashCommands = (allow) => allow.map((t) => /^Bash\((.+?)(?::\*)?\)$/.exec(t)?.[1]).filter(Boolean);
 // Edit(/kb/**) или Write(/kb/**) → папка: «/» — от папки проекта, «//» — от корня диска.
 const writePaths = (allow, cwd) => [
   ...new Set(
@@ -79,10 +92,11 @@ export function fileRequest({ transcript, materials = null, target }) {
     ? `\n${P.lang === "en" ? `The transcript has screenshots (lines with 📷, images in ${shots}) — open them with Read: slides often carry numbers and decisions.` : `В стенограмме есть скриншоты (строки с 📷, картинки в ${shots}) — открой их Read: на слайдах бывают цифры и решения.`}`
     : "";
   const also = writePaths(a.allow, cwd).filter((p) => p !== notes && !p.startsWith(`${notes}/`));
+  const cmds = bashCommands(a.allow);
   const prompt =
     (a.prompt || DEFAULT_PROMPT[P.lang]).replaceAll("{{transcript}}", transcript).replaceAll("{{materials}}", materials ?? "—").replaceAll("{{owner}}", P.name)
       .replaceAll("{{notes}}", notes) +
-    `\n\n${GUARD[P.lang]}\n${WHERE[P.lang](notes, also)}${shotNote}`;
+    `\n\n${GUARD[P.lang]}\n${WHERE[P.lang](notes, also)}${cmds.length ? `\n${BASH[P.lang](cmds)}` : ""}${shotNote}`;
   // Edit(//абсолютный/путь/**) — правило для любой записи файлов (Write тоже): «//» — от корня диска.
   const inside = notes === cwd || notes.startsWith(`${cwd}/`);
   const bashAllowed = a.allow.some((t) => t.startsWith("Bash("));

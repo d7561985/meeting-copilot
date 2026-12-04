@@ -426,6 +426,11 @@ test("после встречи: в базу — только настоящая
   try {
     const kb = fileRequest({ transcript: "/Users/x/mc/transcripts/a.md", target: { notes: "/Users/x/acme/context/meetings", cwd: "/Users/x/acme" } });
     assert.match(kb.prompt, /Папка итогов: \/Users\/x\/acme\/context\/meetings\. Записывать можно только в неё и в \/Users\/x\/acme\/private\/kb\./);
+    // Узкие команды Bash называем агенту дословно: 04.12 после одного отказа составной команды агент решил,
+    // что Bash закрыт целиком, и не запустил разрешённые скрипты базы.
+    assert.match(kb.prompt, /Bash — только эти команды, каждая отдельным вызовом: `python3 scripts\/kb\.py …`\./);
+    assert.match(kb.prompt, /Отказ одной команды не закрывает остальные/);
+    assert.doesNotMatch(prompt, /Bash — только/, "Bash не разрешён — и строки о нём нет");
   } finally {
     P.afterMeeting.allow = saved;
   }
