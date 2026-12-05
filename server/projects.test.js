@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { Projects } from "./projects.js";
-import { MeetingContext } from "./meeting.js";
+import { MeetingContext, meetingEdge } from "./meeting.js";
 import { profile, setActiveProject } from "./profile.js";
 import { createPipeline } from "./pipeline.js";
 
@@ -93,6 +93,27 @@ test("встреча и папки: главная — рабочая, оста�
       setActiveProject(undefined);
     }
     assert.equal(profile.agentName, "Acme");
+  }));
+
+test("новая встреча: папки, выбранные после прошлой встречи, остаются — даже без материалов; нетронутый контекст — с папки по умолчанию", () =>
+  withFakeHome(async (home) => {
+    mkdirSync(`${home}/a`);
+    const s = new Projects(null);
+    const a = s.add(`${home}/a`);
+    const m = new MeetingContext(mkdtempSync(`${home}/mc-`), s);
+    const lastLine = Date.now() - 60_000; // последняя реплика прошлой встречи
+    assert.equal(m.carriesOver(lastLine), false, "не трогали — новая встреча с папки по умолчанию");
+    m.setProjects([a]);
+    assert.equal(m.state, "empty", "материалов нет, выбрана только папка");
+    assert.equal(m.carriesOver(lastLine), true, "выбор папок после прошлой встречи — для этой встречи (живой случай 01.12: сбрасывался)");
+    assert.equal(m.carriesOver(Date.now() + 1), false, "выбрано ещё во время прошлой встречи — новой не достаётся");
+    const n = new MeetingContext(mkdtempSync(`${home}/mc-`), s);
+    n.addNote("Встреча с Андреем про партнёрство");
+    assert.equal(n.carriesOver(lastLine), true, "материалы — тоже");
+    // Граница встречи — реплика или «Завершить»: место для итогов, выбранное после «Завершить», — для закрытой
+    // встречи, следующей оно не достаётся.
+    assert.ok(meetingEdge({ kind: "line" }) && meetingEdge({ kind: "ended" }), "реплика и «Завершить» — граница встречи");
+    assert.ok(!meetingEdge({ kind: "card" }) && !meetingEdge({ kind: "filed" }), "подсказки и ход записи итогов — не граница");
   }));
 
 test("ветка помнит папку: уточнение продолжает сессию там, где она шла, даже если папки встречи сменили", async () => {

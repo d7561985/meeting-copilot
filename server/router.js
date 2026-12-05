@@ -306,6 +306,12 @@ export function run(cmd, args, input, { cwd, env, timeoutMs = 120_000, onData } 
       clearTimeout(timer);
       code === 0 ? resolve(out) : reject(new Error(`${cmd} код ${code}: ${err.slice(0, 300)}`));
     });
+    // Не запустился (нет в PATH, нет прав): ошибка этого вызова. Без обработчика «error» Node ронял весь сервер.
+    p.on("error", (e) => {
+      clearTimeout(timer);
+      reject(new Error(`${cmd}: ${e.code === "ENOENT" ? "не найден в PATH" : e.message}`));
+    });
+    p.stdin.on("error", () => {}); // процесс не стартовал или закрылся раньше — об этом скажут «error» и «close»
     p.stdin.end(input);
   });
 }

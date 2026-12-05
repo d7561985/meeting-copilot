@@ -642,3 +642,9 @@ test("скриншоты и выгрузка: строка 📷 в стеног�
   assert.match(list, new RegExp(`${stamp}/12-00-05\\.jpg`));
   execFileSync("unzip", ["-tq", zipPath]); // архив целый: CRC сходятся
 });
+
+test("запуск агента: нет команды в PATH — ошибка этого вызова, а не падение сервера", async () => {
+  const { run } = await import("./router.js");
+  // Живой случай 01.12: «spawn claude ENOENT» без обработчика ронял весь сервер вместе со стенограммой встречи.
+  await assert.rejects(run("copilot-no-such-command-xyz", ["-p"], "вопрос"), /copilot-no-such-command-xyz: не найден в PATH/);
+});

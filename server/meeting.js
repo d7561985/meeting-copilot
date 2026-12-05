@@ -35,6 +35,11 @@ const WARM_SCHEMA = JSON.stringify({
   required: ["topic", "questions"],
 });
 
+// Граница встречи для MeetingContext.carriesOver: реплика или закрытие встречи кнопкой «Завершить» (ended).
+// Выбор места для итогов после «Завершить» меняет контекст уже после последней реплики — он для закрытой
+// встречи, следующей не достаётся.
+export const meetingEdge = (ev) => ev.kind === "line" || ev.kind === "ended";
+
 export class MeetingContext {
   // store — список папок проектов (Projects); без него — папка по умолчанию из профиля, если она есть.
   constructor(dir, store = null) {
@@ -166,6 +171,13 @@ export class MeetingContext {
 
   isEmpty() {
     return !this.files.length && !this.paths.length && !this.links.length && !this.notes.length;
+  }
+
+  // Достаётся ли этот контекст новой встрече: да, если его трогали после конца прошлой (meetingEdge) —
+  // любым путём, которым меняется updatedAt (материалы, выбор папок). Иначе новая встреча — с папки по умолчанию.
+  // Раньше смотрели только на материалы — и выбор папок перед встречей без материалов терялся на её старте.
+  carriesOver(lastEdgeAt) {
+    return this.updatedAt > lastEdgeAt;
   }
 
   // Материалы встречи текстом — для «Подготовить» и для вопросов агенту, пока сессия не прогрета

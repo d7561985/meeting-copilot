@@ -13,7 +13,7 @@ import { createPipeline } from "./pipeline.js";
 import { cleanName, extractPeople, loadCards, makeTitle } from "./router.js";
 import { replayLines } from "./replay.js";
 import { Transcript } from "./transcript.js";
-import { MAX_FILE_BYTES, MeetingContext } from "./meeting.js";
+import { MAX_FILE_BYTES, MeetingContext, meetingEdge } from "./meeting.js";
 import { SELF_NAMES, SpeakerNames } from "./speakers.js";
 import { CHANNEL_THEM, DEFAULT_QUALITY, QUALITY } from "./deepgram.js";
 import { OWN_PROFILE, PROFILE_DIR, profile, setActiveProject } from "./profile.js";
@@ -39,6 +39,9 @@ const transcript = new Transcript(join(ROOT, "transcripts"));
 // Куда пойдут итоги текущей встречи — запоминаем на каждой реплике: к концу встречи контекст могли уже
 // очистить или налить под следующую.
 let lastTarget = null;
+// Последняя граница встречи (реплика или «Завершить», meetingEdge): что тронули в контексте после неё — уже
+// для следующей встречи (MeetingContext.carriesOver).
+let lastEdgeAt = 0;
 
 const ui = new Set();
 // События текущей встречи — новая или переоткрытая панель получает их сразу и видит ветки и стенограмму.
@@ -52,7 +55,12 @@ const filed = new Set(); // стенограммы, уже отданные аг
 const broadcast = (ev) => {
   if (ev.kind === "status" || ev.kind === "error") console.log(`[${ev.kind}] ${ev.text}`);
   transcript.record(ev);
-  if (ev.kind === "line") (stats.lines += 1), ev.channel === CHANNEL_THEM && (stats.them += 1), (lastTarget = meeting.notesTarget());
+  if (ev.kind === "line") {
+    stats.lines += 1;
+    if (ev.channel === CHANNEL_THEM) stats.them += 1;
+    lastTarget = meeting.notesTarget();
+  }
+  if (meetingEdge(ev)) lastEdgeAt = Date.now();
   if (KEEP_EVENTS.has(ev.kind)) {
     history.push(ev);
     if (history.length > 600) history = history.slice(-600);
@@ -264,9 +272,9 @@ function newMeeting(reason, code) {
   pipeline.newMeeting();
   speakerNames.reset();
   history = [];
-  // Контекст, налитый уже после прошлой встречи, — для этой: оставляем. Старый — сбрасываем.
-  const fresh = meeting.state !== "empty" && meeting.updatedAt > lastActivity;
-  if (!fresh) meeting = newContext();
+  // Контекст, тронутый после конца прошлой встречи (материалы или выбор папок), — для этой: оставляем.
+  // Старый — сбрасываем на папку по умолчанию.
+  if (!meeting.carriesOver(lastEdgeAt)) meeting = newContext();
   sendContext();
   const path = transcript.start(profile.lang === "en" ? "Meeting" : "Встреча");
   console.log(`[status] новая встреча (${reason}): ${path}`);
